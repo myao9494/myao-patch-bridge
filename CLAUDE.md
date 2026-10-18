@@ -47,7 +47,7 @@ npm run build    # frontend/dist を再生成
 | `api.py` | FastAPIアプリ。アクセス制御ミドルウェア、全エンドポイント、SPA配信。業務ロジックは持たず下の各モジュールへ委譲 |
 | `home.py` | 自宅モード: リポジトリ登録・検出・一覧、`publish`、パッチ履歴リセット |
 | `company.py` | 会社モード: ZIP検証、適用（バックアップ→配置→コミット→失敗時復元）、`state.json` |
-| `verifier.py` | 公開前の「会社環境シミュレーション検証」（自宅側リポジトリの内容を調べる） |
+| `verifier.py` | 公開前の「会社環境シミュレーション検証」（自宅側リポジトリの内容を調べ、未コミット重要設定ファイルの欠落や危険な差分を検知。coverageやnode_modules等のビルド・テスト成果物は自動除外） |
 | `rehearsal.py` | 公開前リハーサル。コミット済みの内容から「Download ZIP」と同じZIPを作り、会社側と同じ検証・適用を一時フォルダで実行する |
 | `packages.py` | パッケージ形式: インデックス、分割、`PatchArchive`（ZIPを展開せず検証）、今回分ZIP生成 |
 | `security.py` | HMAC署名、安全なパス解決、接続元IP・Hostヘッダーの判定 |

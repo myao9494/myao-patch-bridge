@@ -7,7 +7,7 @@
 仕様:
 - verify_clean_repository:
   1. 対象コミット（固定ブランチの先頭）のGit追跡ファイル一覧を取得（会社へ届くファイルの全体）
-  2. 自宅ローカルの作業ツリーに存在し、.gitignore等でGit管理から外れている重要設定ファイル（.json, .txt, .yaml, .toml等）を検知し、ファイル欠落エラーとして報告
+  2. 自宅ローカルの作業ツリーに存在し、.gitignore等でGit管理から外れている重要設定ファイル（.json, .txt, .yaml, .toml等）を検知し、ファイル欠落エラーとして報告（キャッシュやcoverage等のビルド・テスト成果物は除外）
   3. Git追跡対象に .example / .sample / .template / .default 等のテンプレートファイルが存在する場合、ローカル実ファイルの欠落を許容（エラーから除外）
   4. ignore_patterns（カスタム除外パターン）に合致するファイルは検証から除外
   5. 直前コミット（baseline_commit）が指定されている場合、そこからの差分が公開・適用できる形かを検査
@@ -59,6 +59,7 @@ EXCLUDED_PATTERNS = {
     "dist",
     "build",
     "tmp",
+    "coverage",
     ".coverage",
     "htmlcov",
     "indexes",
