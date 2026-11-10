@@ -84,6 +84,7 @@ class RepositoryReset(BaseModel):
 
 class PublishRequest(BaseModel):
     skip_verification: bool = False
+    skip_remote_check: bool = False
 
 
 class ZipRequest(BaseModel):
@@ -266,7 +267,8 @@ def create_app(store: SettingsStore | None = None) -> FastAPI:
     def publish_patches(payload: PublishRequest | None = None) -> dict[str, Any]:
         settings = settings_store.load()
         skip = payload.skip_verification if payload else False
-        return publish(settings, settings_store, skip_verification=skip)
+        skip_remote = payload.skip_remote_check if payload else False
+        return publish(settings, settings_store, skip_verification=skip, skip_remote_check=skip_remote)
 
     @app.get("/api/company/repositories")
     def company_repositories() -> dict[str, Any]:

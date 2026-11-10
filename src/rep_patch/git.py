@@ -9,6 +9,7 @@ Gitコマンド実行およびリポジトリ状態解析を行うユーティ�
 - repository_status: ブランチ・HEAD・クリーン状態・変更件数を1回のgit実行で取得
 - resolve_commit: ブランチ名・タグ・HEAD・コミットハッシュの完全ID解決
 - is_ancestor: コミット間の祖先関係判定
+- remote_branch_state: リモートの同名ブランチの先頭と手元を比べ、fetch忘れ・取り込み忘れを判定（ls-remoteのみで何も書き換えない）
 - tracked_files / changed_paths: 追跡対象ファイル一覧およびコミット間差分ファイル取得
 - diff_file_status: コミット間の追加・変更・削除ファイル一覧の分類取得
 - read_blobs: 複数のblob実体を1回のgit実行でまとめて取得
@@ -172,6 +173,52 @@ def resolve_commit(path: Path, revision: str) -> str:
 
 def is_ancestor(path: Path, older: str, newer: str) -> bool:
     return run_git(path, ["merge-base", "--is-ancestor", older, newer], check=False).returncode == 0
+
+
+REMOTE_CHECK_TIMEOUT_SECONDS = 20
+
+
+def remote_branch_state(path: Path, branch: str, local_commit: str) -> dict[str, str]:
+    """リモートの同名ブランチの先頭と手元のコミットを比べ、取り込み忘れがないか調べる（何も書き換えない）。
+
+    state:
+    - synced: 手元と一致 / ahead: 手元の方が進んでいる（未push）
+    - unfetched: リモートに、手元のリポジトリにまだ無いコミットがある（fetch忘れ）
+    - behind / diverged: fetch済みだが、手元のブランチに取り込まれていない / 手元とリモートが分岐している
+    - unreachable: リモートへ接続できず確認できなかった
+    - no_remote / no_branch: リモート未設定 / リモートに同名ブランチが無い（確認の対象外）
+    """
+    remote = run_git(path, ["config", "--get", f"branch.{branch}.remote"], check=False).text or "origin"
+    if remote == ".":
+        return {"state": "no_remote", "remote": "", "detail": ""}
+    if run_git(path, ["remote", "get-url", remote], check=False).returncode != 0:
+        return {"state": "no_remote", "remote": remote, "detail": ""}
+    try:
+        listed = run_git(
+            path,
+            ["ls-remote", "--heads", remote, f"refs/heads/{branch}"],
+            check=False,
+            timeout=REMOTE_CHECK_TIMEOUT_SECONDS,
+        )
+    except GitCommandError as exc:
+        return {"state": "unreachable", "remote": remote, "detail": str(exc)}
+    if listed.returncode != 0:
+        detail = listed.stderr.decode("utf-8", errors="replace").strip()
+        return {"state": "unreachable", "remote": remote, "detail": detail}
+    remote_commit = listed.text.split("\t", 1)[0].strip()
+    if not remote_commit:
+        return {"state": "no_branch", "remote": remote, "detail": ""}
+    if remote_commit == local_commit:
+        state = "synced"
+    elif run_git(path, ["cat-file", "-e", f"{remote_commit}^{{commit}}"], check=False).returncode != 0:
+        state = "unfetched"
+    elif is_ancestor(path, remote_commit, local_commit):
+        state = "ahead"
+    elif is_ancestor(path, local_commit, remote_commit):
+        state = "behind"
+    else:
+        state = "diverged"
+    return {"state": state, "remote": remote, "detail": remote_commit}
 
 
 def tracked_files(path: Path, revision: str) -> list[dict[str, str]]:

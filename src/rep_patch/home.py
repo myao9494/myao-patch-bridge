@@ -7,7 +7,10 @@
 - delete_repository: 登録済みリポジトリを設定から削除
 - update_repository: リポジトリのブランチや初期導入地点、有効無効状態、検証の除外パターンを更新
 - scan_repositories: 登録済みリポジトリの未公開コミット数やクリーン状態を取得（リポジトリごとに並列）
+- check_remote_freshness: 有効なリポジトリごとに、リモートの同名ブランチに手元へ取り込んでいないコミットがないかを確認（fetch忘れの検出）
 - publish: 有効なリポジトリの差分をパッケージ化してパッチ専用リポジトリへpushする
+  0. リモートの最新を取り込んでいないリポジトリがあれば、何も作る前に中断する（skip_remote_check で省略可）。
+     リモートへ接続できず確認できなかった場合は中断せず、結果の warnings に載せる
   1. パッチ専用リポジトリがクリーンであることを確認し、前回push失敗分があればpush
   2. 全リポジトリの差分範囲を確定（設定不備は何も書き出す前に検出）し、事前クリーン検証を実行
   3. 差分パッチの分割、変更・新規ファイル実体の同梱、削除記録、マニフェスト署名
@@ -48,6 +51,7 @@ from .git import (
     is_ancestor,
     is_repository,
     read_blobs,
+    remote_branch_state,
     repository_status,
     resolve_commit,
     run_git,
@@ -128,6 +132,50 @@ def scan_repositories(settings: Settings) -> list[dict[str, Any]]:
         return []
     with ThreadPoolExecutor(max_workers=min(_SCAN_WORKERS, len(configs))) as executor:
         return list(executor.map(_scan_repository, configs))
+
+
+# 取り込み忘れの状態ごとの案内（state は git.remote_branch_state の戻り値）
+_STALE_REMOTE_HINTS = {
+    "unfetched": "リモートに未取得のコミットがあります（git fetch が必要です）",
+    "behind": "fetch済みですが、リモートの新しいコミットがこのブランチに取り込まれていません（git pull が必要です）",
+    "diverged": "手元とリモートでコミットが分かれています（git pull で取り込んでください）",
+}
+
+
+def _check_remote_repository(config: RepositoryConfig) -> dict[str, str]:
+    result = {"repo_id": config.repo_id, "display_name": config.display_name, "branch": config.branch}
+    try:
+        repo = Path(config.path)
+        ensure_repository(repo)
+        local_commit = resolve_commit(repo, config.branch)
+        result.update(remote_branch_state(repo, config.branch, local_commit))
+    except RepPatchError as exc:
+        # 設定不備はここでは扱わない（公開の計画段階で別に検出される）
+        result.update({"state": "unreachable", "remote": "", "detail": str(exc)})
+    return result
+
+
+def check_remote_freshness(settings: Settings) -> dict[str, list[str]]:
+    """有効なリポジトリのリモートに、手元へ取り込んでいないコミットがないか確認する。
+
+    stale: 取り込み忘れ（公開すると最新コミットが漏れる）/ unknown: リモートへ接続できず確認できなかった
+    """
+    configs = [config for config in settings.repositories.values() if config.enabled]
+    stale: list[str] = []
+    unknown: list[str] = []
+    if not configs:
+        return {"stale": stale, "unknown": unknown}
+    with ThreadPoolExecutor(max_workers=min(_SCAN_WORKERS, len(configs))) as executor:
+        results = list(executor.map(_check_remote_repository, configs))
+    for item in sorted(results, key=lambda entry: entry["display_name"].lower()):
+        label = f"{item['display_name']} ({item.get('remote') or 'origin'}/{item['branch']})"
+        if item["state"] in _STALE_REMOTE_HINTS:
+            stale.append(f"{label}: {_STALE_REMOTE_HINTS[item['state']]}")
+        elif item["state"] == "unreachable":
+            reason = item.get("detail", "").splitlines()[:1]
+            suffix = f" {reason[0]}" if reason else ""
+            unknown.append(f"{label}: リモートへ接続できず、最新か確認できませんでした。{suffix}".rstrip())
+    return {"stale": stale, "unknown": unknown}
 
 
 def _clean_patterns(value: Any) -> list[str]:
@@ -549,11 +597,29 @@ def _publish_github_release(
     return result
 
 
-def publish(settings: Settings, store: SettingsStore, *, skip_verification: bool = False) -> dict[str, Any]:
+REMOTE_STALE_ERROR_PREFIX = "リモートの最新を取り込んでいないリポジトリがあるため"
+
+
+def publish(
+    settings: Settings,
+    store: SettingsStore,
+    *,
+    skip_verification: bool = False,
+    skip_remote_check: bool = False,
+) -> dict[str, Any]:
     if settings.mode != "home":
         raise RepPatchError("パッチの公開は自宅モードでのみ実行できます")
     if not settings.patch_password:
         raise RepPatchError("パッチ検証用パスワードを設定してください")
+    # 手元に取り込んでいないコミットは、パッチに入らないまま連番が進んでしまうので、何かを作る前に止める
+    remote_notes: list[str] = []
+    freshness = {"stale": [], "unknown": []} if skip_remote_check else check_remote_freshness(settings)
+    if freshness["stale"]:
+        raise RepPatchError(
+            f"{REMOTE_STALE_ERROR_PREFIX}、パッチ公開を中断しました:\n"
+            + "\n".join(f"・{line}" for line in freshness["stale"])
+        )
+    remote_notes.extend(freshness["unknown"])
     patch_root = Path(settings.patch_repo).expanduser()
     ensure_repository(patch_root)
     _ensure_patch_repo_clean(patch_root)
@@ -566,7 +632,7 @@ def publish(settings: Settings, store: SettingsStore, *, skip_verification: bool
     plans = _plan_publish(settings)
     if not skip_verification:
         _verify_plans(plans)
-    warnings = [
+    warnings = remote_notes + [
         f"[{plan.config.display_name}] {warning}"
         for plan in plans
         for warning in diff_warnings(plan.repo, plan.source, plan.target)

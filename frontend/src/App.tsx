@@ -339,10 +339,10 @@ export default function App() {
       if (!confirm("変更パッチを作成し、パッチ専用リポジトリへpushしますか？")) return;
     }
 
-    const executePublish = async (skip: boolean) => {
+    const executePublish = async (skip: boolean, skipRemote: boolean) => {
       return await api<PublishResult>("/api/home/publish", {
         method: "POST",
-        ...jsonBody({ skip_verification: skip }),
+        ...jsonBody({ skip_verification: skip, skip_remote_check: skipRemote }),
       });
     };
 
@@ -351,21 +351,34 @@ export default function App() {
     setNotice("");
     try {
       let res: PublishResult;
-      try {
-        res = await executePublish(skipVerification);
-      } catch (err: unknown) {
-        const errMsg = err instanceof Error ? err.message : String(err);
-        if (errMsg.includes("会社環境検証") && !skipVerification) {
-          const force = confirm(
-            `${errMsg}\n\n会社環境シミュレーション検証でエラーが検知されました。\n検証をスキップしてパッチ作成・公開を強行しますか？`
-          );
-          if (!force) {
-            setError(errMsg);
-            return;
+      let skipRemoteCheck = false;
+      for (;;) {
+        try {
+          res = await executePublish(skipVerification, skipRemoteCheck);
+          break;
+        } catch (err: unknown) {
+          const errMsg = err instanceof Error ? err.message : String(err);
+          if (errMsg.includes("リモートの最新を取り込んでいない") && !skipRemoteCheck) {
+            const force = confirm(
+              `${errMsg}\n\nこのまま公開すると、リモートにある最新のコミットはパッチに含まれません。\n先に各リポジトリで git pull してから公開し直すことをおすすめします。\n取り込まずにこのまま公開しますか？`
+            );
+            if (!force) {
+              setError(errMsg);
+              return;
+            }
+            skipRemoteCheck = true;
+          } else if (errMsg.includes("会社環境検証") && !skipVerification) {
+            const force = confirm(
+              `${errMsg}\n\n会社環境シミュレーション検証でエラーが検知されました。\n検証をスキップしてパッチ作成・公開を強行しますか？`
+            );
+            if (!force) {
+              setError(errMsg);
+              return;
+            }
+            skipVerification = true;
+          } else {
+            throw err;
           }
-          res = await executePublish(true);
-        } else {
-          throw err;
         }
       }
       let msg = res.message;
