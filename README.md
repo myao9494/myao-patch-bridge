@@ -33,8 +33,8 @@ uv run patch-bridge
 
 ## 動作条件
 
-- 自宅: macOS、Python 3.10以上、Node.js、Git
-- 会社: 64bit Windows、Python 3.10以上、Git、Microsoft Edge
+- 自宅: macOS、Python 3.14（3.14.9）、uv、Node.js、Git
+- 会社: 64bit Windows、Python 3.14（3.14.9）、Git、Microsoft Edge（uv は不要。`install_company.bat` が `.venv` を pip で作る）
 - パッチ専用リポジトリ: 通常の公開GitHubリポジトリ（Git LFS不要）
 
 会社側ではNode.js、Git clone、インターネット接続を必要としません。初回または更新時の `pip install` だけインターネットを使用します。

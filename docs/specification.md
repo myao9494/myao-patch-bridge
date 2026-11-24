@@ -13,7 +13,7 @@
 
 ## 2. アーキテクチャ・システム構成
 
-- **バックエンド**: Python 3.10+ / FastAPI / Uvicorn（既定 `127.0.0.1:17345`）
+- **バックエンド**: Python 3.14（`.python-version` = 3.14.9。会社・自宅とも同じ） / FastAPI / Uvicorn（既定 `127.0.0.1:17345`）
 - **フロントエンド**: React 19 / TypeScript / Vite / Vanilla CSS（自宅でビルドした `frontend/dist` を静的ホスト、PWA対応）
 - **アクセス制御**（全リクエスト共通）:
   - 接続元IP: ローカルループバックのみ。待受ホストを `127.0.0.1` / `localhost` / `::1` 以外にした場合に限り、VPN/プライベートネットワーク（RFC 1918、Tailscale `100.64.0.0/10`、IPv6 ULA、リンクローカル）も許可。パブリックIPは 403
@@ -70,7 +70,7 @@
 ### 会社モード (`company`)
 
 - **Node.js / npm 不要**: 同梱の `frontend/dist` を使用
-- **Python 実行**: `.venv` なしでもシステムの Python で起動可能（`start_patch_app.bat` または `set PYTHONPATH=src && python -m rep_patch`）
+- **Python 実行**: 常に `.venv` の Python で起動する（`start_patch_app.bat`）。会社PCには uv が無いので、`.venv` は `install_company.bat` が pip だけで作る
 - **リポジトリの対応付け**: `company_repo_paths` の明示指定 → Obsidian設定（`company_obsidian_repo`） → 会社側アプリルート（`company_apps_root`）直下の同名フォルダ、の順に解決
 - **カード削除（除外）**: 管理対象から外す（`DELETE /api/company/repositories/{repo_id}`）※実リポジトリは保持。設定ドロワーから除外を解除できる。除外中のリポジトリは一括適用・一括コミットの対象外（個別適用は可能）
 - **パッチ受信・検証**（`GET /api/company/downloads`、`POST /api/company/inspect`）:
@@ -94,12 +94,13 @@
 ## 4. 起動スクリプトとCLI
 
 - **`start_patch_app.bat`**（Windows）:
-  - `.venv\Scripts\python.exe` があれば優先使用、なければシステム `python`
+  - `.venv\Scripts\python.exe` だけを使う（システムの `python` は使わない）。`.venv` が無ければ先に `install_company.bat /nopause` を実行する
   - ポート `17345` の既存プロセスを停止して起動
   - 引数（`%*`）をそのまま `rep_patch` へ渡す
   - cmd.exe が日本語コードページで誤解釈しないよう、ファイル全体をASCIIのみで記述する
-- **`start_patch_app.command`**（macOS）: `.venv` 必須。ポート `17345` の既存プロセスを停止して起動。引数（`"$@"`）をそのまま渡す
-- **`install_company.bat`**: `.venv` 作成を試み、不可ならシステム環境へ `requirements.lock`（ハッシュ検証付き）をインストール
+- **`start_patch_app.command`**（macOS）: `.venv` の Python で起動する。`.venv` が無い・Python 3.14 で動かないときは `uv sync --frozen --extra dev` で作り直す。ポート `17345` の既存プロセスを停止して起動。引数（`"$@"`）をそのまま渡す
+- **`install_company.bat`**: Python 3.14 を `py -3.14` → `python` の順に探し（無ければ中止）、`.venv` を作成（3.14 で動かない既存の `.venv` は `--clear` で作り直す）して `requirements.lock`（ハッシュ検証付き）をインストール。システム環境へは入れない。`/nopause` で最後の一時停止を省く。ASCIIのみ
+- 2つの `.bat` の約束（ASCIIのみ・CRLF・`.venv` だけを使う）は `tests/test_launch_scripts.py` が確かめる。Windows上での実行はこのMacでは確認できない
 - **CLI オプション**（この起動の間だけ有効。設定ファイルには保存しない）:
   - `--host`: 待受ホスト（例: `0.0.0.0` でVPN/LAN全体へ公開）
   - `--port`: 待受ポート番号

@@ -3,26 +3,21 @@ rem ============================================================================
 rem Myao Patch Bridge Launcher (start_patch_app.bat)
 rem Keep this file ASCII-only: cmd.exe may misparse multi-byte text under the
 rem Japanese code page and skip or break the following lines.
-rem 1. Use .venv\Scripts\python.exe when it exists, otherwise the system python.
+rem 1. Use only .venv\Scripts\python.exe (never the system python).
+rem    When .venv is missing, run install_company.bat first to create it.
 rem 2. Stop any process already listening on port 17345.
 rem 3. Set PYTHONPATH to src and start rep_patch, passing all arguments through.
 rem ==============================================================================
 setlocal
 cd /d "%~dp0"
 
-set "PYTHON_EXE="
-if exist ".venv\Scripts\python.exe" (
-  set "PYTHON_EXE=.venv\Scripts\python.exe"
+set "PYTHON_EXE=%~dp0.venv\Scripts\python.exe"
+if not exist "%PYTHON_EXE%" (
+  echo .venv was not found. Running install_company.bat ...
+  call "%~dp0install_company.bat" /nopause
 )
-if "%PYTHON_EXE%"=="" (
-  where python >nul 2>nul
-  if not errorlevel 1 (
-    set "PYTHON_EXE=python"
-  )
-)
-
-if "%PYTHON_EXE%"=="" (
-  echo [Error] Python was not found. Please install Python 3.10+.
+if not exist "%PYTHON_EXE%" (
+  echo [Error] Failed to prepare .venv. Run install_company.bat and check the messages.
   pause
   exit /b 1
 )
@@ -39,5 +34,3 @@ if errorlevel 1 (
   echo [Error] Application failed to start.
   pause
 )
-
-
