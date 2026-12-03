@@ -22,7 +22,7 @@
 
 ### ② ローカル重要設定ファイルの漏れ検知と誤検知防止
 - 自宅のローカル作業ツリーを走査し、設定ファイル拡張子（`.json`, `.txt`, `.yaml`, `.yml`, `.toml`, `.ini`, `.conf`, `.xml` 等）を持つファイルを抽出。
-- キャッシュ・ログ・ロックファイルやテストカバレッジレポート（`__pycache__`, `.venv`, `node_modules`, `coverage/`, `.coverage`, `htmlcov/`, `.` で始まるフォルダ, `*.log`, `*.db`, `indexes/`, `package-lock.json` 等）を除外した上で、**「ローカルに存在するが、Git追跡対象に含まれていない重要設定ファイル」**を検知。
+- キャッシュ・ログ・ロックファイルやテストの成果物（`__pycache__`, `.venv`, `node_modules`, `coverage/`, `.coverage`, `htmlcov/`, Playwright の `test-results/`・`playwright-report/`・`blob-report/`, `.` で始まるフォルダ, `*.log`, `*.db`, `indexes/`, `package-lock.json` 等）を除外した上で、**「ローカルに存在するが、Git追跡対象に含まれていない重要設定ファイル」**を検知。
 - **テンプレートファイルの自動除外**:
   - Git追跡対象に `<path>.example`, `<path>.sample`, `<path>.template`, `<path>.default` が存在する場合、その実ファイル `<path>`（例: `backend/data/synonym_groups.txt`）は環境別設定ファイルとして自動的に欠落エラーから除外されます。
 - **カスタム除外パターン (`clean_verify_ignore_patterns`)**:

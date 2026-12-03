@@ -62,6 +62,10 @@ EXCLUDED_PATTERNS = {
     "coverage",
     ".coverage",
     "htmlcov",
+    # Playwright のテスト成果物（.last-run.json、レポート等）
+    "test-results",
+    "playwright-report",
+    "blob-report",
     "indexes",
     "models",
 }

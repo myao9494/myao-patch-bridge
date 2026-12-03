@@ -9,7 +9,7 @@
   4. .example / .sample / .template 等のテンプレートファイルがGit管理に含まれている場合、実ファイル欠落を許容（エラーとしない）
   5. ignore_patterns（除外パターン）に一致するファイルは検証から除外
   6. 直前コミットからの差分が公開・適用できる形（祖先関係、サブモジュールなし）であることを検証
-  7. キャッシュ・ログ・ロックファイルなどのノイズ（coverage, .venv, node_modules等）は欠落として扱わない
+  7. キャッシュ・ログ・ロックファイルなどのノイズ（coverage, Playwrightのtest-results, .venv, node_modules等）は欠落として扱わない
   8. 会社PC（Windows）で作れない名前（予約名、使えない文字、大文字小文字だけが違う同名ファイル）を
      差分に含む場合はエラーにする。以前から存在していて今回変更の無いファイルは対象にしない
   9. 追跡されているのに .gitignore の対象でもあるファイル、Git LFS のファイルが差分にある場合は、
@@ -448,3 +448,23 @@ def test_verify_ignores_coverage_directory_artifacts(tmp_path: Path) -> None:
     assert result["valid"] is True
     assert len(result["errors"]) == 0
 
+
+
+def test_verify_ignores_playwright_artifacts(tmp_path: Path) -> None:
+    """Playwrightの成果物（test-results/.last-run.json、playwright-report/、blob-report/）がノイズとして除外されること"""
+    repo = tmp_path / "app_repo"
+    _init_git_repo(repo)
+    (repo / ".gitignore").write_text("test-results/\nplaywright-report/\nblob-report/\n", encoding="utf-8")
+    (repo / "main.py").write_text("print('ok')", encoding="utf-8")
+    _commit(repo, "init")
+
+    (repo / "test-results").mkdir()
+    (repo / "test-results" / ".last-run.json").write_text('{"status": "passed", "failedTests": []}', encoding="utf-8")
+    (repo / "playwright-report" / "data").mkdir(parents=True)
+    (repo / "playwright-report" / "data" / "report.json").write_text("{}", encoding="utf-8")
+    (repo / "blob-report").mkdir()
+    (repo / "blob-report" / "report.json").write_text("{}", encoding="utf-8")
+
+    result = verify_clean_repository(repo, branch="main")
+    assert result["valid"] is True
+    assert len(result["errors"]) == 0
