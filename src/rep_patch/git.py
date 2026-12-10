@@ -346,13 +346,22 @@ def ignored_paths(path: Path, candidates: Iterable[str]) -> list[str]:
     )
 
 
-def paths_with_attribute(path: Path, candidates: Iterable[str], attribute: str, value: str) -> list[str]:
-    """candidates のうち、.gitattributes で attribute が value に設定されているパスを返す"""
+def paths_with_attribute(
+    path: Path, candidates: Iterable[str], attribute: str, value: str, *, source: str | None = None
+) -> list[str]:
+    """candidates のうち、.gitattributes で attribute が value に設定されているパスを返す
+
+    source を渡すと、作業ツリーではなく、そのコミット（tree-ish）の .gitattributes で判定する。
+    """
     wanted = sorted(set(candidates))
     if not wanted:
         return []
+    source_args = [f"--source={source}"] if source else []
     result = run_git(
-        path, ["check-attr", "-z", "--stdin", attribute], check=False, input_bytes=_nul_separated(wanted)
+        path,
+        ["check-attr", *source_args, "-z", "--stdin", attribute],
+        check=False,
+        input_bytes=_nul_separated(wanted),
     )
     if result.returncode != 0:
         return []

@@ -31,7 +31,7 @@ from .company import GIT_USER_FALLBACK, apply_archive, init_repository_sequence
 from .config import Settings
 from .errors import RepPatchError
 from .git import read_blobs, run_git, tracked_files
-from .lfs import parse_lfs_pointer, resolve_lfs_pointer
+from .delivery import crlf_paths, delivered_bytes
 from .packages import ArchivePackage, PatchArchive
 from .security import safe_repo_path
 
@@ -107,7 +107,8 @@ class _SimulatedRepository:
         self.root = root
         self.source_repo = source_repo
         before = _blob_entries(source_repo, str(packages[0].manifest["source_from_commit"]))
-        self.after = _blob_entries(source_repo, str(packages[-1].manifest["source_to_commit"]))
+        self.target_commit = str(packages[-1].manifest["source_to_commit"])
+        self.after = _blob_entries(source_repo, self.target_commit)
         # マニフェストの記載に加えて、Gitのツリー同士を比べて変化したパスも確認対象にする
         changed = {path for path, blob in self.after.items() if before.get(path) != blob}
         removed = set(before) - set(self.after)
@@ -138,14 +139,13 @@ class _SimulatedRepository:
         """適用後の内容が公開先コミットと食い違っているパス"""
         expected = {path: self.after[path] for path in self.paths if path in self.after}
         blobs = read_blobs(self.source_repo, expected.values())
+        crlf = crlf_paths(self.source_repo, expected, self.target_commit)
         wrong: list[str] = []
         for path in self.paths:
             actual = self.root.joinpath(*PurePosixPath(path).parts)
             if path in expected:
-                content = blobs[expected[path]]
-                if parse_lfs_pointer(content) is not None:
-                    # LFS管理のファイルは、ポインタではなく実体が届いているはず
-                    content = resolve_lfs_pointer(self.source_repo, content, path)
+                # 自宅側と同じ規則で、届くはずのバイト列を作る（LFSは実体、.bat などはCRLF）
+                content = delivered_bytes(self.source_repo, path, blobs[expected[path]], path in crlf)
                 if not actual.is_file() or actual.read_bytes() != content:
                     wrong.append(path)
             elif _file_remains(actual):

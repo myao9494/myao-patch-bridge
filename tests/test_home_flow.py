@@ -14,6 +14,7 @@
 - test_publish_writes_bundle_into_patch_repo_dist_when_download_dir_is_empty: 出力先未設定時に dist/ へ出力し、次回公開を妨げない検証
 - test_publish_then_apply_end_to_end: 実際の公開物（リネーム・バイナリ・日本語パス・削除を含む）を会社側へ適用する通し検証
 - test_reset_requires_clean_patch_repo: パッチ専用リポジトリに未コミットの変更がある場合はリセットしない検証
+- test_publish_delivers_batch_files_with_crlf: .bat / .cmd と eol=crlf のファイルは、Gitに保存されたLFではなくCRLFで会社へ届く検証
 """
 from __future__ import annotations
 
@@ -653,6 +654,49 @@ def test_publish_then_apply_end_to_end(tmp_path: Path) -> None:
     assert (company / "company_only.txt").read_text(encoding="utf-8") == "keep me\n"
     assert _status(company) == ""
     assert load_state(company, "sample-app")["confirmed_sequence"] == 1
+
+
+def test_publish_delivers_batch_files_with_crlf(tmp_path: Path) -> None:
+    """Gitは .bat をLFで保存する（eol=crlf）。会社のcmd.exeが誤動作しないよう、CRLFにして届ける"""
+    store, patch_repo, sources = _home_setup(tmp_path)
+    source = sources["sample-app"]
+    attributes = b"*.bat text eol=crlf\n*.ps1 text eol=crlf\n"
+    (source / ".gitattributes").write_bytes(attributes)
+    baseline = commit_all(source, "attributes")
+    settings = store.load()
+    settings.repositories["sample-app"].baseline_commit = baseline
+    store.save(settings)
+
+    company = init_repo(tmp_path / "company-apps" / "sample-app")
+    (company / "app.txt").write_text("v1\n", encoding="utf-8")
+    (company / ".gitattributes").write_bytes(attributes)
+    commit_all(company, "company baseline")
+
+    batch = b"@echo off\r\necho start\r\npause\r\n"
+    (source / "start.bat").write_bytes(batch)  # 保存時に Git が LF へ正規化する
+    (source / "tool.cmd").write_bytes(b"@echo off\necho tool\n")  # .gitattributes が無くても CRLF にする
+    (source / "run.ps1").write_bytes(b"Write-Host run\n")  # eol=crlf の属性で CRLF にする
+    (source / "notes.txt").write_bytes(b"plain\n")  # ほかのファイルは変えない
+    commit_all(source, "scripts")
+    assert git(source, "show", "HEAD:start.bat") == batch.replace(b"\r\n", b"\n")
+
+    result = publish(store.load(), store)  # 公開前のリハーサルも、同じ規則で通る
+    assert result["published"] is True
+
+    company_settings = Settings(
+        mode="company",
+        company_apps_root=str(tmp_path / "company-apps"),
+        patch_password="test-password",
+        download_dir=str(tmp_path / "bundles"),
+    )
+    applied = apply_archive(company_settings, result["bundle_path"])
+
+    assert applied["failed"] == 0, applied["results"]
+    assert (company / "start.bat").read_bytes() == batch
+    assert (company / "tool.cmd").read_bytes() == b"@echo off\r\necho tool\r\n"
+    assert (company / "run.ps1").read_bytes() == b"Write-Host run\r\n"
+    assert (company / "notes.txt").read_bytes() == b"plain\n"
+    assert _status(company) == ""
 
 
 def test_reset_requires_clean_patch_repo(tmp_path: Path) -> None:

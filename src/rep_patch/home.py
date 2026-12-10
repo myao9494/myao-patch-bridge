@@ -69,7 +69,7 @@ from .packages import (
     split_patch,
     write_json,
 )
-from .lfs import parse_lfs_pointer, resolve_lfs_pointer
+from .delivery import crlf_paths, delivered_bytes
 from .rehearsal import rehearse_commit
 from .security import sha256_bytes, sign_document
 from .verifier import diff_warnings, unsupported_diff_entries, verify_clean_repository
@@ -478,14 +478,13 @@ def _build_package(
     blob_ids = {item["path"]: item["blob"] for item in target_entries}
     bundle_paths = sorted(set(diff_status["added"] + diff_status["modified"]))
     blobs = read_blobs(repo, [blob_ids[rel_path] for rel_path in bundle_paths])
+    # .bat などは改行をCRLFにして届ける（Gitに保存された中身はLFに正規化されている。delivery.py）
+    crlf = crlf_paths(repo, bundle_paths, target)
     added_records: list[dict[str, Any]] = []
     added_files_dir = target_dir / "added_files"
     chunk_bytes = settings.chunk_size_mib * 1024 * 1024
     for rel_path in bundle_paths:
-        file_bytes = blobs[blob_ids[rel_path]]
-        if parse_lfs_pointer(file_bytes) is not None:
-            # 会社PCはオフラインでLFSの実体を取得できない。自宅側で実体を取り出して運ぶ
-            file_bytes = resolve_lfs_pointer(repo, file_bytes, rel_path)
+        file_bytes = delivered_bytes(repo, rel_path, blobs[blob_ids[rel_path]], rel_path in crlf)
         record: dict[str, Any] = {
             "path": rel_path,
             "size": len(file_bytes),

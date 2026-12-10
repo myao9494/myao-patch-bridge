@@ -32,6 +32,9 @@ ZIPの最上位フォルダ名（`myao_app_patch-main/` など）は任意です
 Patch Appはパッチ専用リポジトリの `.gitattributes` に `packages/** binary` および `*.patch.part-* binary` を設定し、Gitの改行変換（eol/autocrlf）やフィルターでパッチ分割バイト列および追加ファイル実体（Obsidianプラグインや各種ソースファイル）が変わらないように保護します。
 さらに会社側のパッケージ検証・読み込み時にも、Gitやダウンロードアーカイブによる改行コード正規化（CRLF↔LF）の差異を自動検知し、マニフェスト記載のハッシュに合致するよう透過的に元のバイト列を復元して配置する耐性機構を備えています。
 
+### Windowsのスクリプトは CRLF で届ける
+Gitに保存された中身（blob）は `.gitattributes` の `text` / `eol` で改行がLFに正規化されているため、そのまま運ぶと会社へLFの `.bat` が届き、Windowsの `cmd.exe` が誤動作します。自宅側は同梱する実体のうち、`.bat` / `.cmd`（`.gitattributes` の設定が無くても必ず）と、公開先コミット時点の `.gitattributes` で `eol=crlf` のファイルを、CRLFにしてから同梱します（NULを含むバイナリは変えない）。サイズとSHA-256は変換後のバイト列で記録し、公開前リハーサルも同じ規則で照合します（`src/rep_patch/delivery.py`）。
+
 ## package-index.json
 
 ```json
