@@ -89,6 +89,30 @@
 - **エディタ連携**: 各カードからローカルの VS Code を開く（`POST /api/open-vscode`、Windows `code.cmd` / macOS `code` 両対応）
 - **環境診断**（`GET /api/diagnostics`）: Python、64bit、Git、ダウンロードフォルダ書き込み、待受アドレス、Gitでのファイル配置・削除・コミットを一時リポジトリで確認
 
+### サーバーの管理（Myao Control、両モード共通）
+
+画面のタイトルは「Myao Control」（リポジトリ名・`repo_id`・パッケージ形式は変えない）。画面の一番上に、自作アプリのサーバーの一覧を出す（`src/rep_patch/servers.py`、`frontend/src/components/ServersPanel.tsx`）。
+
+- **登録するサーバー**: `servers.py` の `DEFAULT_SERVERS`（下表）。`data/settings.local.json` の `servers` にサーバーIDごとの値を書くと、その項目だけを上書きできる（`{"redmine_test": {"enabled": false}}` で外す、`path` でフォルダを直接指定、新しいIDで追加）。`servers` は `PUT /api/settings` からは変えられない（起動するスクリプトを画面やAPIから変えさせない）。スクリプトはアプリのフォルダ直下のファイル名（`.sh` / `.command` / `.bat` / `.cmd`）だけ
+
+  | ID | ポート | macOS | Windows |
+  | :--- | :--- | :--- | :--- |
+  | `gantt_react_myao` | 8000 | `start_app.sh` | `start_app.bat` |
+  | `local-fulltext-search` | 8079 | `start_dev.sh` | `start_windows.bat` |
+  | `excalidraw_myao9494` | 3001 | `start_servers.sh` | `start_servers.bat` |
+  | `file_manager` | 8001 | `start.sh` | `start_windows_prod.bat` |
+  | `visual-diff-tool` | 8078 | `start_mac.sh` | `start_windows.bat` |
+  | `spoon_feeder2` | 8077 | `start.sh` | `start.bat` |
+  | `mail_adress_creater` | 8765 | `start_mac.command` | `start_windows.bat` |
+  | `redmine_test` | 3000 | `start_redmine.sh`（停止は `stop_redmine.sh`） | なし |
+
+- **フォルダ**: `path` が無ければ、自宅モードは `apps_root`、会社モードは `company_apps_root` の下の `folder`
+- **起動**: Windows は `cmd.exe /d /c`（窓を出さない）、macOS は `bash`。新しいプロセスグループで切り離し、標準入力は空にする。Myao Control を止めても、起動したサーバーは止まらない。出力は `data/server_logs/<ID>.log`（起動のたびに作り直す）。子プロセスの環境変数からは Myao Control 自身の仮想環境を外す
+- **状態**: ポートの応答で決める（Myao Control を再起動しても見失わない）。`running`（応答する）、`starting`（起動スクリプトが動いている、または正常に終わって180秒以内）、`error`（スクリプトが失敗した、または180秒を過ぎても応答しない）、`stopped`、`unavailable`（フォルダ・スクリプトが無い、この PC 用のスクリプトが無い）
+- **停止**: 停止スクリプトがあれば実行し、自分が起動したプロセス（グループごと）と、そのポートで待ち受けているプロセス（macOS は `lsof`、Windows は `netstat -ano` と `taskkill /T /F`）を止める。Myao Control 自身は止めない
+- 落ちても自動では起こし直さない（`error` と表示するだけ）
+- 画面は3秒ごとに一覧を更新する。ログは最後の300行を表示し、エラーらしい行に色を付ける
+
 ---
 
 ## 4. 起動スクリプトとCLI
@@ -141,6 +165,13 @@
 | `POST` | `/api/open-vscode` | 指定ディレクトリをローカルVS Codeで開く（会社側） |
 | `POST` | `/api/open-antigravity` | 指定ディレクトリをローカルAntigravityで開く（自宅側） |
 | `GET` | `/api/diagnostics` | 環境診断実行 |
+| `GET` | `/api/servers` | サーバーの一覧と状態 |
+| `POST` | `/api/servers/start-all` | 使えるサーバーを全部起動（動いているものはそのまま） |
+| `POST` | `/api/servers/stop-all` | 全部のサーバーを停止 |
+| `POST` | `/api/servers/{server_id}/start` | 1つを起動 |
+| `POST` | `/api/servers/{server_id}/stop` | 1つを停止 |
+| `POST` | `/api/servers/{server_id}/restart` | 1つを再起動 |
+| `GET` | `/api/servers/{server_id}/log` | ログの最後の行（`lines`、既定300、最大2000） |
 
 `/api/company/apply-all` と `/api/company/retry` は、旧バージョンの画面が送っていた `correction` を受け取るが無視する（現在は常に即時コミットするため、「修正パッチを重ねる」操作は存在しない）。
 
@@ -149,6 +180,7 @@
 ## 6. データ保存場所
 
 - 設定ファイル: `data/settings.local.json`（Git管理外。パスワードとGitHubトークンを平文で含む）
+- サーバーのログ: `data/server_logs/<サーバーID>.log`（設定ファイルの隣）
 - 会社側適用状態ファイル: `<各リポジトリ>/.git/rep-patch/state.json`（確定済み連番 `confirmed_sequence`）
 - 会社側の適用中バックアップ: `<各リポジトリ>/.git/rep-patch/backups/`（適用の成否にかかわらず終了時に削除）
 - パッケージ形式: [package-format.md](package-format.md)

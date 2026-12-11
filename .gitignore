@@ -12,4 +12,5 @@ frontend/vite.config.d.ts
 data/*.local.json
 data/*.log
 data/tmp/
+data/server_logs/
 .DS_Store

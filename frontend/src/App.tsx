@@ -1,12 +1,12 @@
 /**
- * Myao Patch Bridge フロントエンド アプリケーションメイン
+ * Myao Control（Myao Patch Bridge）フロントエンド アプリケーションメイン
  *
  * 仕様:
  * - 画面全体の状態（設定、リポジトリ一覧、選択中ZIP、処理結果など）と、API呼び出しを伴う操作をここに集約する
  * - 表示は動作モードごとのダッシュボードへ委譲する
  *   - 自宅モード: components/HomeDashboard（リポジトリ管理、会社環境検証、パッチ作成・公開、履歴リセット）
  *   - 会社モード: components/CompanyDashboard（ZIP検証、適用・コミット、開始番号設定、環境診断）
- * - 共通: 設定ドロワー、PWAインストールプロンプト、通知・エラーバナー、処理中オーバーレイ
+ * - 共通: サーバーの管理（components/ServersPanel。起動・停止・状態・ログ）、設定ドロワー、PWAインストールプロンプト、通知・エラーバナー、処理中オーバーレイ
  * - 操作はすべて perform() を通し、処理中表示とエラー表示を統一する
  */
 import { useCallback, useEffect, useMemo, useState } from "react";
@@ -16,6 +16,7 @@ import { AddRepositoryModal } from "./components/AddRepositoryModal";
 import { CompanyDashboard } from "./components/CompanyDashboard";
 import { HomeDashboard } from "./components/HomeDashboard";
 import { ResetRepositoryModal } from "./components/ResetRepositoryModal";
+import { ServersPanel } from "./components/ServersPanel";
 import { SettingsDrawer } from "./components/SettingsDrawer";
 import { formatSequence } from "./format";
 import {
@@ -575,7 +576,7 @@ export default function App() {
         <button className="icon-button" onClick={() => setDrawer(true)} aria-label="設定を開く">
           <Menu size={22} />
         </button>
-        <div className="brand-mark"><CircleDot size={22} /><span>Myao Patch Bridge</span></div>
+        <div className="brand-mark"><CircleDot size={22} /><span>Myao Control</span></div>
         {installPrompt && <button className="install-button" onClick={installPwa}><Smartphone size={15}/>アプリとしてインストール</button>}
         <span className={`mode-badge ${settings.mode}`}>{settings.mode === "home" ? "HOME" : "COMPANY"}</span>
       </header>
@@ -583,6 +584,7 @@ export default function App() {
       <main>
         {error && <div className="banner error"><AlertTriangle size={19} />{error}<button onClick={() => setError("")}><X size={16}/></button></div>}
         {notice && <div className="banner notice"><Check size={19} />{notice}<button onClick={() => setNotice("")}><X size={16}/></button></div>}
+        <ServersPanel onError={setError} onNotice={setNotice} />
         {settings.mode === "home" ? (
           <HomeDashboard
             repositories={repositories}

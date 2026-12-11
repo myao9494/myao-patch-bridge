@@ -154,3 +154,39 @@ main { width: min(1420px, 90vw); margin: 0 auto; padding: 44px 0 90px; }
 .company-repos-section h2 { margin: 0; font-size: 22px; letter-spacing: -.04em; }
 .company-repos-section p { margin: 4px 0 0; color: #6b746f; font-size: 13px; }
 
+
+/* サーバーの管理（Myao Control） */
+.servers-panel { min-height:0; margin-bottom:28px; }
+.servers-panel .panel-heading { align-items:flex-end; gap:16px; flex-wrap:wrap; }
+.servers-summary { margin:6px 0 0; color:#6b746f; font-size:12px; }
+.servers-summary strong { color:var(--red); }
+.server-list { display:flex; flex-direction:column; border-top:1px solid var(--line); }
+.server-row { display:grid; grid-template-columns:auto 1fr auto auto; align-items:center; gap:14px; padding:12px 4px; border-bottom:1px solid var(--line); }
+.server-row.unavailable { opacity:.55; }
+.server-dot { width:10px; height:10px; border-radius:50%; background:#c7c7c1; }
+.server-dot.running { background:var(--green); box-shadow:0 0 0 4px rgba(40,124,102,.15); }
+.server-dot.starting { background:var(--yellow); animation:pulse 1.2s ease-in-out infinite; }
+.server-dot.error { background:var(--red); box-shadow:0 0 0 4px rgba(189,79,71,.18); }
+@keyframes pulse { 50% { opacity:.35; } }
+.server-name { display:flex; flex-direction:column; min-width:0; }
+.server-name strong { font-size:13px; }
+.server-name small { color:#7a817d; font:400 11px "Cascadia Mono", "Consolas", ui-monospace, monospace; margin-top:3px; }
+.server-name em { color:var(--red); font-size:11px; font-style:normal; margin-top:4px; overflow-wrap:anywhere; }
+.server-row.unavailable .server-name em { color:#7a817d; }
+.server-state { font-size:12px; color:#6b746f; display:inline-flex; align-items:center; gap:5px; min-width:84px; }
+.server-state.running { color:var(--green); font-weight:600; }
+.server-state.error { color:var(--red); font-weight:700; }
+.server-actions { display:flex; gap:2px; flex-wrap:wrap; justify-content:flex-end; }
+.server-actions .text-action-button { text-decoration:none; cursor:pointer; }
+.server-actions .text-action-button:disabled, .server-actions .text-action-button.disabled { opacity:.35; pointer-events:none; }
+.server-actions .text-action-button.active { background:#dce9e4; color:var(--green); }
+.server-log { margin-top:16px; border:1px solid var(--line); background:#12201c; }
+.server-log-heading { display:flex; gap:12px; align-items:baseline; padding:10px 12px; color:#e9e4d6; border-bottom:1px solid rgba(255,255,255,.12); }
+.server-log-heading strong { font-size:12px; }
+.server-log-heading small { color:#8fa19b; font:400 10px "Cascadia Mono", "Consolas", ui-monospace, monospace; overflow-wrap:anywhere; }
+.server-log pre { margin:0; padding:12px; max-height:340px; overflow:auto; color:#cfd8d4; font:400 11px/1.55 "Cascadia Mono", "Consolas", ui-monospace, monospace; white-space:pre-wrap; overflow-wrap:anywhere; }
+.server-log .log-error { color:#ff9a8f; background:rgba(189,79,71,.18); }
+@media (max-width: 820px) {
+  .server-row { grid-template-columns:auto 1fr auto; }
+  .server-actions { grid-column:2 / -1; justify-content:flex-start; }
+}

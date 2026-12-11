@@ -54,6 +54,7 @@ npm run build    # frontend/dist を再生成
 | `git.py` | gitサブプロセスの唯一の入口（`run_git`）と状態・差分・blob取得。LFSフィルターは常に無効（実体の扱いは `lfs.py`） |
 | `lfs.py` | Git LFSポインタの判定と実体の取り出し。公開時とリハーサルで使う |
 | `config.py` | `Settings` / `RepositoryConfig` と `SettingsStore`（`data/settings.local.json`） |
+| `servers.py` | サーバーの管理（Myao Control）: 既定のサーバー一覧、切り離した起動、ポートでの状態判定、停止、ログ。業務ロジック（公開・適用）とは独立 |
 | `github.py` / `editors.py` / `diagnostics.py` / `fileio.py` | GitHub Releases、エディタ起動、環境診断、原子的書き込み |
 
 依存の向きは `api → home / company → verifier / packages → security / git / config`。これに加えて、公開前リハーサルのために `home → rehearsal → company` がある。`company.py` は `home.py` を読み込まない（会社側の起動にGitHub連携や公開処理を巻き込まない）。

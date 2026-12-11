@@ -190,3 +190,25 @@ export interface DiagnosticsResult {
   passed: boolean;
   checks: Array<{ name: string; status: "ok" | "failed"; detail: string }>;
 }
+
+/** サーバーの状態（Myao Control。GET /api/servers） */
+export type ServerState = "running" | "starting" | "stopped" | "error" | "unavailable";
+
+export interface ServerStatus {
+  server_id: string;
+  display_name: string;
+  port: number;
+  url: string;
+  folder: string;
+  script: string;
+  state: ServerState;
+  message: string;
+  started_at: number | null;
+  has_log: boolean;
+}
+
+export interface ServerLog {
+  server_id: string;
+  lines: string[];
+  path: string;
+}

@@ -1,6 +1,6 @@
 {
-  "name": "Myao Patch Bridge",
-  "short_name": "Patch Bridge",
+  "name": "Myao Control",
+  "short_name": "Myao Control",
   "description": "オフライン環境向けGitパッチ管理",
   "start_url": "/",
   "scope": "/",

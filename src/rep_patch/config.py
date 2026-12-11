@@ -3,11 +3,13 @@
 
 仕様:
 - RepositoryConfig: 単一リポジトリの設定（repo_id, display_name, path, kind, enabled, branch, baseline_commit, published_commit, last_sequence, clean_verify_ignore_patterns）
-- Settings: アプリケーション全体設定（mode, 各種ルートパス, パスワード, 待受ホスト・ポート, 分割サイズ, repositories, company_excluded_repo_ids, github_token, github_repo）
+- Settings: アプリケーション全体設定（mode, 各種ルートパス, パスワード, 待受ホスト・ポート, 分割サイズ, repositories, company_excluded_repo_ids, github_token, github_repo, servers）
+  - servers: 管理するサーバーの既定値（servers.py の DEFAULT_SERVERS）への上書き。サーバーID → 項目と値
 - SettingsStore: 設定のローカルJSON永続化（data/settings.local.json）
   - load: 保存済みの設定をそのまま返す（保存してよい値）
   - load_effective: 起動引数によるオーバーライドを重ねた実行時の値を返す（保存してはならない値）
   - save / update: 原子的に書き込む。updateはバリデーションを行い、repositories は専用APIの管轄なので受け付けない
+    servers も受け付けない（起動するスクリプトを画面やAPIから変えさせない。設定ファイルを手で書き換える）
   - lock: 読み込み→変更→保存を直列化するためのロック
 - repo_id_for: フォルダ名から安定したリポジトリIDを作る
 - resolve_bind_host / allows_remote_clients: 待受ホスト設定の解釈
@@ -124,6 +126,7 @@ class Settings:
     github_token: str = ""
     github_repo: str = ""
     repositories: dict[str, RepositoryConfig] = field(default_factory=dict)
+    servers: dict[str, dict[str, Any]] = field(default_factory=dict)
 
     @classmethod
     def from_dict(cls, value: dict[str, Any]) -> Settings:
@@ -175,6 +178,10 @@ class Settings:
             for key, item in self.company_repo_paths.items()
         ):
             raise RepPatchError("company_repo_paths は リポジトリID: パス の対応で指定してください")
+        if not isinstance(self.servers, dict) or not all(
+            isinstance(key, str) and isinstance(item, dict) for key, item in self.servers.items()
+        ):
+            raise RepPatchError("servers は サーバーID: 設定 の対応で指定してください")
         if not all(isinstance(item, str) for item in self.company_excluded_repo_ids):
             raise RepPatchError("company_excluded_repo_ids は文字列の一覧で指定してください")
 
@@ -185,7 +192,7 @@ def _is_int(value: object) -> bool:
 
 class SettingsStore:
     # 設定画面（PUT /api/settings）からは変更させないキー。リポジトリ登録は専用APIだけが書き換える。
-    _UPDATE_IGNORED_KEYS = frozenset({"repositories"})
+    _UPDATE_IGNORED_KEYS = frozenset({"repositories", "servers"})
     _SECRET_KEYS = ("patch_password", "github_token")
 
     def __init__(self, path: Path = SETTINGS_PATH, overrides: dict[str, Any] | None = None):

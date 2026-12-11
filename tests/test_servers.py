@@ -1,0 +1,202 @@
+"""
+サーバーの管理（Myao Control）のテスト
+
+仕様:
+- test_start_and_stop_server: 起動スクリプトを切り離して起動し、ポートの応答で running、ログに出力が残り、停止でポートが閉じる
+- test_new_manager_sees_and_stops_running_server: myao-patch-bridge を再起動しても（管理クラスを作り直しても）、
+  ポートで動いていると分かり、待ち受けているプロセスを止められる
+- test_failed_start_is_reported_as_error: 起動スクリプトが失敗したら error と終了コードを知らせ、自動では起こし直さない
+- test_missing_script_is_unavailable: フォルダや起動スクリプトが無いサーバーは unavailable で、起動を拒否する
+- test_default_servers_and_overrides: 既定のサーバー一覧に設定ファイルの上書きが重なり、enabled=false で外れる
+- test_server_settings_reject_script_paths: 起動スクリプトにフォルダを含む名前や、スクリプト以外を指定できない
+- test_servers_cannot_be_changed_from_settings_api: 設定画面のAPIからは servers を変えられない
+- test_server_api_requires_token_and_returns_log: 起動・停止APIはトークンが要り、一覧とログを返す
+- test_parse_netstat_listeners: Windows の netstat の出力から、そのポートで待ち受けるプロセスIDを取り出す
+- test_decode_log_falls_back_to_cp932: Windows の cmd.exe の出力（シフトJIS）も読める
+"""
+from __future__ import annotations
+
+import socket
+import sys
+import time
+from pathlib import Path
+
+import pytest
+
+from helpers import auth_headers, make_client
+from rep_patch.config import Settings, SettingsStore
+from rep_patch.errors import RepPatchError
+from rep_patch.servers import (
+    DEFAULT_SERVERS,
+    ServerManager,
+    decode_log,
+    parse_netstat_listeners,
+    port_is_open,
+    server_configs,
+)
+
+pytestmark = pytest.mark.skipif(sys.platform == "win32", reason="テストの起動スクリプトは bash で書いている")
+
+
+def _free_port() -> int:
+    with socket.socket() as sock:
+        sock.bind(("127.0.0.1", 0))
+        return sock.getsockname()[1]
+
+
+def _demo_settings(tmp_path: Path, script_body: str, port: int, **extra: object) -> Settings:
+    apps = tmp_path / "apps"
+    (apps / "demo").mkdir(parents=True)
+    (apps / "demo" / "start.sh").write_text(script_body, encoding="utf-8")
+    disabled = {config.server_id: {"enabled": False} for config in DEFAULT_SERVERS}
+    return Settings(
+        mode="home",
+        apps_root=str(apps),
+        servers={
+            **disabled,
+            "demo": {"display_name": "デモ", "folder": "demo", "port": port, "mac_start": "start.sh", **extra},
+        },
+    )
+
+
+def _http_server_script(port: int) -> str:
+    return f'echo "demo starting"\nexec "{sys.executable}" -m http.server {port} --bind 127.0.0.1\n'
+
+
+def _wait_state(manager: ServerManager, settings: Settings, state: str, timeout: float = 20) -> dict:
+    deadline = time.time() + timeout
+    while True:
+        current = manager.list(settings)[0]
+        if current["state"] == state or time.time() > deadline:
+            return current
+        time.sleep(0.2)
+
+
+def test_start_and_stop_server(tmp_path: Path) -> None:
+    port = _free_port()
+    settings = _demo_settings(tmp_path, _http_server_script(port), port)
+    manager = ServerManager(tmp_path / "logs")
+    assert manager.list(settings)[0]["state"] == "stopped"
+
+    started = manager.start(settings, "demo")
+    assert started["state"] in ("starting", "running")
+    assert _wait_state(manager, settings, "running")["state"] == "running"
+    # 動いているものをもう一度起動しても、二重に起動しない
+    assert manager.start(settings, "demo")["state"] == "running"
+    log = manager.log_tail(settings, "demo")["lines"]
+    assert any("demo starting" in line for line in log)
+
+    stopped = manager.stop(settings, "demo")
+    assert stopped["state"] == "stopped"
+    assert not port_is_open(port)
+
+
+def test_new_manager_sees_and_stops_running_server(tmp_path: Path) -> None:
+    port = _free_port()
+    settings = _demo_settings(tmp_path, _http_server_script(port), port)
+    first = ServerManager(tmp_path / "logs")
+    first.start(settings, "demo")
+    assert _wait_state(first, settings, "running")["state"] == "running"
+
+    second = ServerManager(tmp_path / "logs")
+    assert second.list(settings)[0]["state"] == "running"
+    assert second.stop(settings, "demo")["state"] == "stopped"
+    assert not port_is_open(port)
+
+
+def test_failed_start_is_reported_as_error(tmp_path: Path) -> None:
+    port = _free_port()
+    settings = _demo_settings(tmp_path, 'echo "Traceback: boom"\nexit 3\n', port)
+    manager = ServerManager(tmp_path / "logs")
+    manager.start(settings, "demo")
+    current = _wait_state(manager, settings, "error")
+    assert current["state"] == "error"
+    assert "終了コード 3" in current["message"]
+    assert any("boom" in line for line in manager.log_tail(settings, "demo")["lines"])
+    time.sleep(0.5)
+    assert manager.list(settings)[0]["state"] == "error"  # 起こし直さない
+
+
+def test_missing_script_is_unavailable(tmp_path: Path) -> None:
+    port = _free_port()
+    settings = _demo_settings(tmp_path, "exit 0\n", port, mac_start="missing.sh")
+    manager = ServerManager(tmp_path / "logs")
+    current = manager.list(settings)[0]
+    assert current["state"] == "unavailable"
+    assert "missing.sh" in current["message"]
+    with pytest.raises(RepPatchError):
+        manager.start(settings, "demo")
+    assert manager.start_all(settings)[0]["state"] == "unavailable"
+
+
+def test_default_servers_and_overrides() -> None:
+    defaults = {config.server_id: config for config in server_configs(Settings())}
+    assert defaults["gantt_react_myao"].port == 8000
+    assert defaults["file_manager"].windows_start == "start_windows_prod.bat"
+    assert defaults["redmine_test"].windows_start == ""  # 自宅の Mac だけ
+
+    settings = Settings(servers={"gantt_react_myao": {"port": 8100}, "spoon_feeder2": {"enabled": False}})
+    configs = {config.server_id: config for config in server_configs(settings)}
+    assert configs["gantt_react_myao"].port == 8100
+    assert configs["gantt_react_myao"].mac_start == "start_app.sh"
+    assert "spoon_feeder2" not in configs
+
+
+@pytest.mark.parametrize("script", ["../evil.sh", "sub/start.sh", "start.py"])
+def test_server_settings_reject_script_paths(script: str) -> None:
+    with pytest.raises(RepPatchError):
+        server_configs(Settings(servers={"gantt_react_myao": {"mac_start": script}}))
+
+
+def test_servers_cannot_be_changed_from_settings_api(tmp_path: Path) -> None:
+    store = SettingsStore(tmp_path / "settings.local.json")
+    client = make_client(store)
+    response = client.put(
+        "/api/settings",
+        json={"values": {"servers": {"evil": {"display_name": "x", "folder": "x", "port": 1, "mac_start": "x.sh"}}}},
+        headers=auth_headers(client),
+    )
+    assert response.status_code == 200
+    assert store.load().servers == {}
+
+
+def test_server_api_requires_token_and_returns_log(tmp_path: Path) -> None:
+    port = _free_port()
+    store = SettingsStore(tmp_path / "data" / "settings.local.json")
+    store.save(_demo_settings(tmp_path, _http_server_script(port), port))
+    client = make_client(store)
+
+    listed = client.get("/api/servers").json()["servers"]
+    assert [item["server_id"] for item in listed] == ["demo"]
+    assert client.post("/api/servers/demo/start").status_code == 403
+
+    headers = auth_headers(client)
+    assert client.post("/api/servers/start-all", headers=headers).status_code == 200
+    deadline = time.time() + 20
+    while client.get("/api/servers").json()["servers"][0]["state"] != "running" and time.time() < deadline:
+        time.sleep(0.2)
+    assert client.get("/api/servers").json()["servers"][0]["state"] == "running"
+    log = client.get("/api/servers/demo/log", params={"lines": 5}).json()
+    assert any("demo starting" in line for line in log["lines"])
+    assert Path(log["path"]).parent == tmp_path / "data" / "server_logs"
+
+    assert client.post("/api/servers/stop-all", headers=headers).json()["servers"][0]["state"] == "stopped"
+    assert client.post("/api/servers/unknown/start", headers=headers).status_code == 400
+
+
+def test_parse_netstat_listeners() -> None:
+    output = """
+Active Connections
+
+  Proto  Local Address          Foreign Address        State           PID
+  TCP    0.0.0.0:8000           0.0.0.0:0              LISTENING       4321
+  TCP    127.0.0.1:18000        0.0.0.0:0              LISTENING       999
+  TCP    127.0.0.1:52000        127.0.0.1:8000         ESTABLISHED     777
+  TCP    [::]:8000              [::]:0                 LISTENING       4322
+"""
+    assert parse_netstat_listeners(output, 8000) == {4321, 4322}
+
+
+def test_decode_log_falls_back_to_cp932() -> None:
+    assert decode_log("起動しました\r\n".encode("cp932")) == "起動しました\r\n"
+    assert decode_log("起動しました".encode()) == "起動しました"

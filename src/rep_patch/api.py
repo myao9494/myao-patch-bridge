@@ -14,6 +14,9 @@ Myao Patch Bridge のローカル REST API サーバー
 - 会社パッチ適用・検証・コミット・一覧・カード削除・適用開始番号初期化（GET /api/company/repositories, DELETE /api/company/repositories/{repo_id}, GET /api/company/downloads, POST /api/company/inspect, POST /api/company/apply-all, POST /api/company/retry, POST /api/company/commit-pending, POST /api/company/repositories/{repo_id}/sequence, POST /api/company/repositories/sequence-all）
 - エディタ起動（POST /api/open-vscode, POST /api/open-antigravity）
 - 診断機能（GET /api/diagnostics）
+- サーバーの管理（Myao Control。GET /api/servers, POST /api/servers/start-all, POST /api/servers/stop-all,
+  POST /api/servers/{server_id}/start|stop|restart, GET /api/servers/{server_id}/log）。
+  起動・停止はサーバーごとのロックで直列化し、公開・適用の排他（@exclusive）とは別にする
 - フロントエンドSPA配信
 """
 from __future__ import annotations
@@ -55,6 +58,7 @@ from .home import (
     update_repository,
 )
 from .security import is_allowed_client_ip, is_allowed_host_header
+from .servers import LOG_TAIL_DEFAULT, ServerManager
 from .verifier import verify_all_repositories, verify_repository_config
 
 Handler = TypeVar("Handler", bound=Callable[..., Any])
@@ -124,7 +128,8 @@ def create_app(store: SettingsStore | None = None) -> FastAPI:
     # 設定やリポジトリを書き換える操作を直列化する。同時実行すると設定の更新が失われたり、
     # 同じリポジトリへ二重に適用・公開したりするおそれがある。
     operation_lock = threading.Lock()
-    app = FastAPI(title="Myao Patch Bridge", version=__version__)
+    app = FastAPI(title="Myao Control", version=__version__)
+    servers = ServerManager(settings_store.path.parent / "server_logs")
 
     def exclusive(handler: Handler) -> Handler:
         @functools.wraps(handler)
@@ -333,6 +338,34 @@ def create_app(store: SettingsStore | None = None) -> FastAPI:
     def diagnostics() -> dict[str, Any]:
         return run_diagnostics(settings_store.load_effective())
 
+    @app.get("/api/servers")
+    def list_servers() -> dict[str, Any]:
+        return {"servers": servers.list(settings_store.load_effective())}
+
+    @app.post("/api/servers/start-all")
+    def start_all_servers() -> dict[str, Any]:
+        return {"servers": servers.start_all(settings_store.load_effective())}
+
+    @app.post("/api/servers/stop-all")
+    def stop_all_servers() -> dict[str, Any]:
+        return {"servers": servers.stop_all(settings_store.load_effective())}
+
+    @app.post("/api/servers/{server_id}/start")
+    def start_server(server_id: str) -> dict[str, Any]:
+        return servers.start(settings_store.load_effective(), server_id)
+
+    @app.post("/api/servers/{server_id}/stop")
+    def stop_server(server_id: str) -> dict[str, Any]:
+        return servers.stop(settings_store.load_effective(), server_id)
+
+    @app.post("/api/servers/{server_id}/restart")
+    def restart_server(server_id: str) -> dict[str, Any]:
+        return servers.restart(settings_store.load_effective(), server_id)
+
+    @app.get("/api/servers/{server_id}/log")
+    def server_log(server_id: str, lines: int = LOG_TAIL_DEFAULT) -> dict[str, Any]:
+        return servers.log_tail(settings_store.load_effective(), server_id, lines)
+
     frontend = PROJECT_ROOT / "frontend" / "dist"
     assets = frontend / "assets"
     if assets.is_dir():
@@ -346,7 +379,7 @@ def create_app(store: SettingsStore | None = None) -> FastAPI:
                 return FileResponse(requested)
             return FileResponse(frontend / "index.html")
         return HTMLResponse(
-            "<h1>Myao Patch Bridge</h1><p>frontend/dist がありません。Reactをビルドしてください。</p>",
+            "<h1>Myao Control</h1><p>frontend/dist がありません。Reactをビルドしてください。</p>",
             status_code=503,
         )
 
