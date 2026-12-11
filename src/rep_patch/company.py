@@ -24,7 +24,9 @@ from __future__ import annotations
 
 import os
 import shutil
+from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
+from contextlib import AbstractContextManager, nullcontext
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
@@ -385,8 +387,30 @@ def _result(repo_id: str, display_name: str, status: str, message: str, **extra:
     }
 
 
+# 適用の前後にそのアプリのサーバーを止めて起動し直すもの（api.py が ServerManager.paused を渡す）。
+# 抜けるときに、止めたサーバーごとの記録（server_id, display_name, stopped, state, message）を埋める。
+PauseServers = Callable[[Settings, Path], AbstractContextManager[list[dict[str, Any]]]]
+
+
+def _servers_note(records: list[dict[str, Any]]) -> str:
+    notes = []
+    for record in records:
+        name = record["display_name"]
+        if not record.get("stopped"):
+            notes.append(f"サーバー「{name}」を止められないまま適用しました（{record.get('message', '')}）。")
+        elif record.get("state") in ("running", "starting"):
+            notes.append(f"サーバー「{name}」を止めて適用し、起動し直しました。")
+        else:
+            notes.append(f"サーバー「{name}」を起動し直せませんでした。Myao Control のログを見てください（{record.get('message', '')}）。")
+    return "".join(notes)
+
+
 def _apply_repository(
-    settings: Settings, archive: PatchArchive, repo_id: str, packages: list[ArchivePackage]
+    settings: Settings,
+    archive: PatchArchive,
+    repo_id: str,
+    packages: list[ArchivePackage],
+    pause_servers: PauseServers | None = None,
 ) -> dict[str, Any]:
     latest = packages[-1]
     display_name = latest.display_name
@@ -395,16 +419,30 @@ def _apply_repository(
     new_packages = [item for item in packages if item.sequence > _applied_sequence(state)]
     if not new_packages:
         return _result(repo_id, display_name, "unchanged", "新しいパッチはありません")
-    # 未コミットの変更（手動編集や旧バージョンの適用残り）を先にコミットしてクリーンにする
-    state = _commit_worktree(repo, state, display_name)
-    state, committed = _apply_packages(archive, repo, state, new_packages)
+    pause = pause_servers(settings, repo) if pause_servers else nullcontext([])
+    records: list[dict[str, Any]] = []
+    try:
+        with pause as records:
+            # 未コミットの変更（手動編集や旧バージョンの適用残り）を先にコミットしてクリーンにする
+            state = _commit_worktree(repo, state, display_name)
+            state, committed = _apply_packages(archive, repo, state, new_packages)
+    except Exception as exc:
+        note = _servers_note(records)
+        if note:
+            raise RepPatchError(f"{exc} {note}") from exc
+        raise
     message = (
         "パッチを適用し、最新コミットとして反映しました。"
         if committed
         else "内容は既に一致していたため、コミットは作らず適用済みとして記録しました。"
     )
     return _result(
-        repo_id, display_name, "applied", message, confirmed_sequence=state["confirmed_sequence"]
+        repo_id,
+        display_name,
+        "applied",
+        message + _servers_note(records),
+        confirmed_sequence=state["confirmed_sequence"],
+        servers=records,
     )
 
 
@@ -413,6 +451,7 @@ def apply_archive(
     zip_path: str,
     *,
     only_repo_id: str | None = None,
+    pause_servers: PauseServers | None = None,
 ) -> dict[str, Any]:
     path = _allowed_zip(settings, zip_path)
     results: list[dict[str, Any]] = []
@@ -432,7 +471,7 @@ def apply_archive(
                 )
                 continue
             try:
-                results.append(_apply_repository(settings, archive, repo_id, packages))
+                results.append(_apply_repository(settings, archive, repo_id, packages, pause_servers))
             except Exception as exc:  # noqa: BLE001 - isolate failures per repository
                 results.append(_result(repo_id, display_name, "failed", str(exc)))
     failed = sum(item["status"] == "failed" for item in results)

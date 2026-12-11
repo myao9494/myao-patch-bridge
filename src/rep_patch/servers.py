@@ -20,6 +20,8 @@
 - 停止: 停止スクリプトがあれば実行し、自分が起動したプロセス（子孫も含む）と、そのポートで待ち受けているプロセスを止める。
   自分自身（myao-patch-bridge）のプロセスは止めない。
 - 落ちても自動では起こし直さない（状態を error にして知らせるだけ）。
+- パッチの適用（会社側）: 適用するアプリのフォルダから動いているサーバーを、適用の前に止め、適用の後に起動し直す
+  （適用に失敗して元に戻したときも起動し直す）。止まっていたサーバーは起動しない。
 """
 from __future__ import annotations
 
@@ -31,6 +33,8 @@ import subprocess
 import sys
 import threading
 import time
+from collections.abc import Iterator
+from contextlib import contextmanager
 from dataclasses import asdict, dataclass
 from pathlib import Path
 from typing import Any
@@ -145,6 +149,14 @@ def server_folder(settings: Settings, config: ServerConfig) -> Path | None:
     if not root:
         return None
     return Path(root).expanduser() / config.folder
+
+
+def _same_path_key(path: Path) -> str:
+    try:
+        resolved = path.expanduser().resolve()
+    except OSError:
+        resolved = path.expanduser().absolute()
+    return os.path.normcase(str(resolved))
 
 
 def port_is_open(port: int, host: str = "127.0.0.1", timeout: float = 0.3) -> bool:
@@ -455,6 +467,44 @@ class ServerManager:
             except RepPatchError as exc:
                 results.append({**self.describe(settings, config), "state": "error", "message": str(exc)})
         return results
+
+    # ---- パッチの適用の前後 ----
+
+    def running_in(self, settings: Settings, repo: Path) -> list[ServerConfig]:
+        """repo のフォルダから動いている（起動中も含む）サーバー。"""
+        target = _same_path_key(repo)
+        found = []
+        for config in server_configs(settings):
+            folder = server_folder(settings, config)
+            if folder is None or _same_path_key(folder) != target:
+                continue
+            if self.describe(settings, config)["state"] in ("running", "starting"):
+                found.append(config)
+        return found
+
+    @contextmanager
+    def paused(self, settings: Settings, repo: Path) -> Iterator[list[dict[str, Any]]]:
+        """repo のサーバーを止めて、抜けるときに（失敗しても）起動し直す。結果の記録を返す。"""
+        records: list[dict[str, Any]] = []
+        stopped: list[tuple[ServerConfig, dict[str, Any]]] = []
+        for config in self.running_in(settings, repo):
+            record = {"server_id": config.server_id, "display_name": config.display_name}
+            try:
+                self.stop(settings, config.server_id)
+                stopped.append((config, record))
+                record["stopped"] = True
+            except RepPatchError as exc:
+                record.update(stopped=False, message=str(exc))
+            records.append(record)
+        try:
+            yield records
+        finally:
+            for config, record in stopped:
+                try:
+                    record["state"] = self.start(settings, config.server_id)["state"]
+                except RepPatchError as exc:
+                    record.update(state="error", message=str(exc))
+
 
     # ---- ログ ----
 

@@ -11,6 +11,7 @@
 - test_server_settings_reject_script_paths: 起動スクリプトにフォルダを含む名前や、スクリプト以外を指定できない
 - test_servers_cannot_be_changed_from_settings_api: 設定画面のAPIからは servers を変えられない
 - test_server_api_requires_token_and_returns_log: 起動・停止APIはトークンが要り、一覧とログを返す
+- test_paused_stops_and_restarts_servers_of_the_repository: パッチの適用の間、そのフォルダから動いているサーバーだけを止め、抜けるときに起動し直す。止まっていたものは起動しない
 - test_parse_netstat_listeners: Windows の netstat の出力から、そのポートで待ち受けるプロセスIDを取り出す
 - test_decode_log_falls_back_to_cp932: Windows の cmd.exe の出力（シフトJIS）も読める
 """
@@ -182,6 +183,34 @@ def test_server_api_requires_token_and_returns_log(tmp_path: Path) -> None:
 
     assert client.post("/api/servers/stop-all", headers=headers).json()["servers"][0]["state"] == "stopped"
     assert client.post("/api/servers/unknown/start", headers=headers).status_code == 400
+
+
+def test_paused_stops_and_restarts_servers_of_the_repository(tmp_path: Path) -> None:
+    port = _free_port()
+    settings = _demo_settings(tmp_path, _http_server_script(port), port)
+    manager = ServerManager(tmp_path / "logs")
+    demo_folder = tmp_path / "apps" / "demo"
+
+    # 止まっているサーバーは、適用の後にも起動しない
+    with manager.paused(settings, demo_folder) as records:
+        pass
+    assert records == []
+    assert manager.list(settings)[0]["state"] == "stopped"
+
+    manager.start(settings, "demo")
+    assert _wait_state(manager, settings, "running")["state"] == "running"
+    # 別のフォルダの適用では止めない
+    with manager.paused(settings, tmp_path / "apps" / "other") as records:
+        assert port_is_open(port)
+    assert records == []
+
+    with manager.paused(settings, demo_folder) as records:
+        assert not port_is_open(port)  # 適用の間は止まっている
+    assert records[0]["server_id"] == "demo"
+    assert records[0]["stopped"] is True
+    assert records[0]["state"] in ("starting", "running")
+    assert _wait_state(manager, settings, "running")["state"] == "running"
+    manager.stop(settings, "demo")
 
 
 def test_parse_netstat_listeners() -> None:

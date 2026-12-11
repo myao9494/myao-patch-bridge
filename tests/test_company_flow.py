@@ -14,6 +14,7 @@
 - test_apply_added_files_with_crlf_lf_conversion: Git改行コード変換（CRLF↔LF）が生じた追加ファイルでも破損と誤判定されず安全に検証・復元適用される検証
 - test_apply_patch_whose_content_already_matches_advances_sequence: 内容が既に一致しているパッチはコミットを作らず適用済みとして連番を進める検証
 - test_failed_apply_restores_pre_apply_commit_and_files: 適用途中・コミット後の失敗でも、適用前のコミットとファイル（Git管理外を含む）へ復元される検証
+- test_apply_pauses_servers_of_the_repository: 適用するアプリのサーバーを適用の前に止め、後に起動し直す（失敗して元に戻したときも）。新しいパッチが無ければ触らない
 - test_apply_reports_missing_sequence: 連番が欠けたZIPは適用せず、必要な連番を示して失敗する検証
 - test_legacy_pending_state_is_committed_as_confirmed: 旧バージョンが残した未コミット適用済み連番を確定済みへ取り込む検証
 - test_excluded_repository_is_skipped_but_can_be_applied_individually: 除外中リポジトリの一括適用スキップと個別適用の検証
@@ -25,6 +26,7 @@ from __future__ import annotations
 
 import json
 import zipfile
+from contextlib import contextmanager
 from pathlib import Path
 
 import pytest
@@ -788,6 +790,54 @@ def test_failed_apply_restores_pre_apply_commit_and_files(
     assert result["failed"] == 0
     assert (company / "app.txt").read_text(encoding="utf-8") == "v1\n"
     assert not (company / "gone.txt").exists()
+
+
+def test_apply_pauses_servers_of_the_repository(
+    tmp_path: Path, git_helpers, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    git, init_repo = git_helpers
+    source, (c0, c1, c2) = _source_with_history(tmp_path, git, init_repo, ["v0\n", "v1\n", "v2\n"])
+    company = _company_repo(tmp_path, git, init_repo, "v0\n")
+    events: list[str] = []
+
+    @contextmanager
+    def pause_servers(settings: Settings, repo: Path):
+        assert repo == company
+        events.append("stop:" + (repo / "app.txt").read_text(encoding="utf-8").strip())
+        records = [{"server_id": "demo", "display_name": "デモ", "stopped": True}]
+        try:
+            yield records
+        finally:
+            events.append("start:" + (repo / "app.txt").read_text(encoding="utf-8").strip())
+            records[0]["state"] = "starting"
+
+    zip_path = make_package_repo(tmp_path / "package", source, git, [(c0, c1)])
+    settings = _company_settings(tmp_path, zip_path)
+    result = apply_archive(settings, str(zip_path), pause_servers=pause_servers)
+    assert result["failed"] == 0
+    assert events == ["stop:v0", "start:v1"]  # 止めてから書き換え、書き換えてから起動する
+    assert "サーバー「デモ」を止めて適用し、起動し直しました。" in result["results"][0]["message"]
+    assert result["results"][0]["servers"][0]["state"] == "starting"
+
+    # 新しいパッチが無ければ、サーバーには触らない
+    events.clear()
+    result = apply_archive(settings, str(zip_path), pause_servers=pause_servers)
+    assert result["results"][0]["status"] == "unchanged"
+    assert events == []
+
+    # 適用に失敗して元に戻したときも、起動し直す
+    second = make_package_repo(tmp_path / "second", source, git, [(c0, c1), (c1, c2)])
+    settings.download_dir = str(second.parent)
+
+    def failing_commit(repo: Path, message: str) -> bool:
+        raise RepPatchError("simulated failure")
+
+    monkeypatch.setattr(company_module, "_commit_staged", failing_commit)
+    result = apply_archive(settings, str(second), pause_servers=pause_servers)
+    assert result["failed"] == 1
+    assert events == ["stop:v1", "start:v1"]
+    assert "simulated failure" in result["results"][0]["message"]
+    assert "起動し直しました" in result["results"][0]["message"]
 
 
 def test_apply_reports_missing_sequence(tmp_path: Path, git_helpers) -> None:

@@ -296,13 +296,18 @@ def create_app(store: SettingsStore | None = None) -> FastAPI:
     @app.post("/api/company/apply-all")
     @exclusive
     def apply_all(payload: ZipRequest) -> dict[str, Any]:
-        return apply_archive(settings_store.load(), payload.zip_path)
+        return apply_archive(
+            settings_store.load(), payload.zip_path, pause_servers=servers.paused
+        )
 
     @app.post("/api/company/retry")
     @exclusive
     def retry(payload: RetryRequest) -> dict[str, Any]:
         return apply_archive(
-            settings_store.load(), payload.zip_path, only_repo_id=payload.repo_id
+            settings_store.load(),
+            payload.zip_path,
+            only_repo_id=payload.repo_id,
+            pause_servers=servers.paused,
         )
 
     @app.post("/api/company/commit-pending")
