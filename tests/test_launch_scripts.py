@@ -8,6 +8,8 @@
   システムの python へ直接入れることはしない。
 - start_patch_app.bat は .venv の Python だけで起動し、.venv が無ければ install_company.bat を呼ぶ。
 - .bat は ASCII のみ・CRLF（日本語コードページの cmd.exe が誤解釈しないように）。
+- 起動スクリプトはブリッジ自身のポートを PORT ではなく BRIDGE_PORT に入れる（PORT は子のアプリへ引き継がれ、
+  PORT を見るアプリがブリッジの 17345 で起動しようとして失敗するため）。
 - Mac の start_patch_app.command も .venv の Python で起動し、3.14 で動かなければ uv sync で作り直す。
 
 Windows で実際に動くかはこの Mac では確かめられないので、ここでは内容の約束だけを確かめる。
@@ -125,3 +127,15 @@ def test_requirements_lock_covers_every_platform_in_uv_lock() -> None:
         assert lock_hashes <= hashes, name
 
     assert entries["colorama"][1] == "sys_platform == 'win32'"
+
+
+def test_launchers_do_not_set_port_variable() -> None:
+    bat = _read_batch("start_patch_app.bat")
+    command = (ROOT / "start_patch_app.command").read_text(encoding="utf-8")
+
+    assert 'set "BRIDGE_PORT=17345"' in bat
+    assert not re.search(r'set\s+"?PORT=', bat, re.IGNORECASE)
+    assert "%PORT%" not in bat
+    assert "BRIDGE_PORT=17345" in command
+    assert not re.search(r"^\s*(export\s+)?PORT=", command, re.MULTILINE)
+    assert not re.search(r"\$\{?PORT\b", command)

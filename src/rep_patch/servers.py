@@ -167,9 +167,19 @@ def port_is_open(port: int, host: str = "127.0.0.1", timeout: float = 0.3) -> bo
         return False
 
 
+_CHILD_ENV_EXCLUDED = ("PORT", "BRIDGE_PORT")
+
+
 def _child_env() -> dict[str, str]:
-    """起動スクリプトへ渡す環境変数。myao-patch-bridge 自身の仮想環境は外す（各アプリは自分の .venv を使う）"""
+    """起動スクリプトへ渡す環境変数。myao-patch-bridge 自身の仮想環境は外す（各アプリは自分の .venv を使う）
+
+    PORT も外す。多くのアプリは PORT があればそのポートで待ち受けるので、外から入った PORT
+    （旧版の start_patch_app.bat がブリッジ自身の 17345 を入れていた）が渡ると、子のアプリが
+    17345 で起動しようとして「既に使われている」で失敗する。ブリッジ自身のポートの変数 BRIDGE_PORT も渡さない。
+    """
     env = dict(os.environ)
+    for name in _CHILD_ENV_EXCLUDED:
+        env.pop(name, None)
     venv = env.pop("VIRTUAL_ENV", "")
     env.pop("PYTHONHOME", None)
     env.pop("PYTHONPATH", None)

@@ -6,6 +6,8 @@ rem Japanese code page and skip or break the following lines.
 rem 1. Use only .venv\Scripts\python.exe (never the system python).
 rem    When .venv is missing, run install_company.bat first to create it.
 rem 2. Stop any process already listening on port 17345.
+rem    The variable is BRIDGE_PORT, not PORT: child apps started from the bridge
+rem    inherit the environment, and many of them listen on PORT when it is set.
 rem 3. Set PYTHONPATH to src and start rep_patch, passing all arguments through.
 rem ==============================================================================
 setlocal
@@ -22,8 +24,8 @@ if not exist "%PYTHON_EXE%" (
   exit /b 1
 )
 
-set "PORT=17345"
-for /f "tokens=5" %%P in ('netstat -ano -p tcp ^| findstr ":%PORT%" ^| findstr "LISTENING"') do (
+set "BRIDGE_PORT=17345"
+for /f "tokens=5" %%P in ('netstat -ano -p tcp ^| findstr ":%BRIDGE_PORT%" ^| findstr "LISTENING"') do (
   taskkill /PID %%P /T /F >nul 2>&1
 )
 

@@ -14,6 +14,8 @@
 - test_paused_stops_and_restarts_servers_of_the_repository: パッチの適用の間、そのフォルダから動いているサーバーだけを止め、抜けるときに起動し直す。止まっていたものは起動しない
 - test_parse_netstat_listeners: Windows の netstat の出力から、そのポートで待ち受けるプロセスIDを取り出す
 - test_decode_log_falls_back_to_cp932: Windows の cmd.exe の出力（シフトJIS）も読める
+- test_child_env_drops_port: 子のアプリへ PORT と BRIDGE_PORT を渡さない（PORT を見るアプリがブリッジの 17345 で起動しようとして失敗するため）。
+  ほかの環境変数はそのまま渡す
 """
 from __future__ import annotations
 
@@ -30,6 +32,7 @@ from rep_patch.errors import RepPatchError
 from rep_patch.servers import (
     DEFAULT_SERVERS,
     ServerManager,
+    _child_env,
     decode_log,
     parse_netstat_listeners,
     port_is_open,
@@ -229,3 +232,15 @@ Active Connections
 def test_decode_log_falls_back_to_cp932() -> None:
     assert decode_log("起動しました\r\n".encode("cp932")) == "起動しました\r\n"
     assert decode_log("起動しました".encode()) == "起動しました"
+
+
+def test_child_env_drops_port(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("PORT", "17345")
+    monkeypatch.setenv("BRIDGE_PORT", "17345")
+    monkeypatch.setenv("MYAO_TEST_KEEP", "kept")
+
+    env = _child_env()
+
+    assert "PORT" not in env
+    assert "BRIDGE_PORT" not in env
+    assert env["MYAO_TEST_KEEP"] == "kept"

@@ -107,7 +107,7 @@
   | `redmine_test` | 3000 | `start_redmine.sh`（停止は `stop_redmine.sh`） | なし |
 
 - **フォルダ**: `path` が無ければ、自宅モードは `apps_root`、会社モードは `company_apps_root` の下の `folder`
-- **起動**: Windows は `cmd.exe /d /c`（窓を出さない）、macOS は `bash`。新しいプロセスグループで切り離し、標準入力は空にする。Myao Control を止めても、起動したサーバーは止まらない。出力は `data/server_logs/<ID>.log`（起動のたびに作り直す）。子プロセスの環境変数からは Myao Control 自身の仮想環境を外す
+- **起動**: Windows は `cmd.exe /d /c`（窓を出さない）、macOS は `bash`。新しいプロセスグループで切り離し、標準入力は空にする。Myao Control を止めても、起動したサーバーは止まらない。出力は `data/server_logs/<ID>.log`（起動のたびに作り直す）。子プロセスの環境変数からは Myao Control 自身の仮想環境を外す。`PORT`（と、ブリッジ自身のポートの変数 `BRIDGE_PORT`）も外す。子のアプリの多くは `PORT` があればそのポートで待ち受けるため、渡すと 17345 で起動しようとして失敗する
 - **状態**: ポートの応答で決める（Myao Control を再起動しても見失わない）。`running`（応答する）、`starting`（起動スクリプトが動いている、または正常に終わって180秒以内）、`error`（スクリプトが失敗した、または180秒を過ぎても応答しない）、`stopped`、`unavailable`（フォルダ・スクリプトが無い、この PC 用のスクリプトが無い）
 - **停止**: 停止スクリプトがあれば実行し、自分が起動したプロセス（グループごと）と、そのポートで待ち受けているプロセス（macOS は `lsof`、Windows は `netstat -ano` と `taskkill /T /F`）を止める。Myao Control 自身は止めない
 - 落ちても自動では起こし直さない（`error` と表示するだけ）
