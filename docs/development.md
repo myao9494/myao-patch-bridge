@@ -98,7 +98,7 @@ cd frontend
 npm ci
 npm run build
 cd ..
-uv pip compile requirements.in --generate-hashes -o requirements.lock
+uv pip compile requirements.in --universal --python-version 3.10 --generate-hashes -o requirements.lock
 uv run pytest
 ```
 
@@ -108,7 +108,7 @@ uv run pytest
 
 ## バージョン更新
 
-Python依存を変えた場合は `requirements.in`、`pyproject.toml`、`requirements.lock` を同時更新します。React依存を変えた場合は `package.json` と `package-lock.json` を同時更新し、`npm audit` とPWAビルドを実行します。
+Python依存を変えた場合は `requirements.in`、`pyproject.toml`、`requirements.lock` を同時更新します。`requirements.lock` は上のコマンドの `--universal` つきで作ります。これがないと、作った Mac 向けの依存だけが固定され、Windows でだけ要る依存（click が使う colorama など）が抜けて、会社側のハッシュ検証つきインストールが止まります。React依存を変えた場合は `package.json` と `package-lock.json` を同時更新し、`npm audit` とPWAビルドを実行します。
 
 ## パッケージ形式を変えるとき
 

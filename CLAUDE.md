@@ -27,7 +27,7 @@ npm run build    # frontend/dist を再生成
 
 - **`frontend/dist` はGit管理対象**。会社PCにはNode.jsが無く、ビルド済み成果物をそのまま配るため。`frontend/src` を変えたら必ず `npm run build` し、`dist` の差分（ハッシュ付きファイル名が変わる）も一緒にコミットする。
 - Pythonのリンター設定は無い。フロントエンドのテストも無い（`npm run lint` の型チェックのみ）。
-- Python依存を変えるときは `pyproject.toml`、`requirements.in`、`requirements.lock`（`uv pip compile requirements.in --generate-hashes -o requirements.lock`）を揃える。会社側は `requirements.lock` をハッシュ検証付きでインストールする。
+- Python依存を変えるときは `pyproject.toml`、`requirements.in`、`requirements.lock`（`uv pip compile requirements.in --universal --python-version 3.10 --generate-hashes -o requirements.lock`）を揃える。`--universal` を外すと、作った Mac 向けの依存だけになり、Windows でだけ要る colorama などが抜けて会社側のインストールが止まる。会社側は `requirements.lock` をハッシュ検証付きでインストールする。
 
 ## 全体像
 

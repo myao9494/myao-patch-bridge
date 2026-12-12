@@ -75,3 +75,53 @@ def test_mac_command_rebuilds_non_314_venv_with_uv() -> None:
     assert "sys.version_info[:2] == (3, 14)" in script
     assert "uv sync --frozen --extra dev" in script
     assert 'exec .venv/bin/python -m rep_patch "$@"' in script
+
+
+def _runtime_packages_from_uv_lock() -> dict[str, dict]:
+    """uv.lock から、本体の実行時依存（dev を除く）を全プラットフォーム分たどる。"""
+    import tomllib
+
+    lock = tomllib.loads((ROOT / "uv.lock").read_text(encoding="utf-8"))
+    packages = {p["name"]: p for p in lock["package"]}
+    project = packages["myao-patch-bridge"]
+    found: dict[str, dict] = {}
+    pending = [d["name"] for d in project.get("dependencies", [])]
+    while pending:
+        name = pending.pop()
+        if name in found:
+            continue
+        found[name] = packages[name]
+        pending.extend(d["name"] for d in packages[name].get("dependencies", []))
+    return found
+
+
+def _requirements_lock_entries() -> dict[str, tuple[str, str, set[str]]]:
+    text = (ROOT / "requirements.lock").read_text(encoding="utf-8")
+    entries: dict[str, tuple[str, str, set[str]]] = {}
+    for block in re.split(r"\n(?=[A-Za-z0-9])", text):
+        head = re.match(r"([A-Za-z0-9_.-]+)==(\S+)(?:\s*;\s*([^\\\n]+?))?\s*\\", block)
+        if head:
+            name = head.group(1).lower()
+            entries[name] = (head.group(2), (head.group(3) or "").strip(), set(re.findall(r"sha256:([0-9a-f]{64})", block)))
+    return entries
+
+
+def test_requirements_lock_covers_every_platform_in_uv_lock() -> None:
+    """Mac で作ったロックでも、Windows でだけ要る依存（click の colorama など）が抜けないこと。
+
+    抜けると会社の Windows で install_company.bat の pip install --require-hashes が止まる。
+    requirements.lock は `uv pip compile ... --universal` で作る（docs/development.md）。
+    """
+    expected = _runtime_packages_from_uv_lock()
+    entries = _requirements_lock_entries()
+
+    assert set(entries) == set(expected)
+    for name, package in expected.items():
+        version, _marker, hashes = entries[name]
+        assert version == package["version"], name
+        lock_hashes = {a["hash"].removeprefix("sha256:") for a in package.get("wheels", [])}
+        if "sdist" in package:
+            lock_hashes.add(package["sdist"]["hash"].removeprefix("sha256:"))
+        assert lock_hashes <= hashes, name
+
+    assert entries["colorama"][1] == "sys_platform == 'win32'"
