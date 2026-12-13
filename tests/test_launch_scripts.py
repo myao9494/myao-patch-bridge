@@ -69,6 +69,9 @@ def test_start_patch_app_uses_venv_only() -> None:
     assert 'call "%~dp0install_company.bat" /nopause' in script
     assert 'set "PYTHON_EXE=python"' not in script
     assert '"%PYTHON_EXE%" -m rep_patch %*' in script
+    # 前のブリッジを止めるときに、そこから起動したアプリのサーバーを巻き込まない
+    assert "taskkill /PID %%P /F" in script
+    assert not re.search(r"^\s*taskkill\b.*\s/T\b", script, re.MULTILINE | re.IGNORECASE)
 
 
 def test_mac_command_rebuilds_non_314_venv_with_uv() -> None:

@@ -7,19 +7,23 @@
   ポートで動いていると分かり、待ち受けているプロセスを止められる
 - test_failed_start_is_reported_as_error: 起動スクリプトが失敗したら error と終了コードを知らせ、自動では起こし直さない
 - test_missing_script_is_unavailable: フォルダや起動スクリプトが無いサーバーは unavailable で、起動を拒否する
-- test_default_servers_and_overrides: 既定のサーバー一覧に設定ファイルの上書きが重なり、enabled=false で外れる
+- test_unused_server_port_is_left_alone: この PC で使わないサーバー（起動スクリプトの指定が無い、フォルダが無い）のポートで
+  別のソフトが待ち受けていても、unavailable のままで、停止・全部を止めるで止めない
+- test_default_servers_and_overrides:既定のサーバー一覧に設定ファイルの上書きが重なり、enabled=false で外れる
 - test_server_settings_reject_script_paths: 起動スクリプトにフォルダを含む名前や、スクリプト以外を指定できない
 - test_servers_cannot_be_changed_from_settings_api: 設定画面のAPIからは servers を変えられない
 - test_server_api_requires_token_and_returns_log: 起動・停止APIはトークンが要り、一覧とログを返す
 - test_paused_stops_and_restarts_servers_of_the_repository: パッチの適用の間、そのフォルダから動いているサーバーだけを止め、抜けるときに起動し直す。止まっていたものは起動しない
 - test_parse_netstat_listeners: Windows の netstat の出力から、そのポートで待ち受けるプロセスIDを取り出す
-- test_decode_log_falls_back_to_cp932: Windows の cmd.exe の出力（シフトJIS）も読める
+- test_decode_log_falls_back_to_cp932: Windows の cmd.exe の出力（シフトJIS）も、UTF-8 の行と混ざっていても読める
+- test_child_env_makes_python_write_utf8: 子の Python は UTF-8 で出力する（ログへ向けた cp932 では出せない文字で落ちないように）
 - test_child_env_drops_port: 子のアプリへ PORT と BRIDGE_PORT を渡さない（PORT を見るアプリがブリッジの 17345 で起動しようとして失敗するため）。
   ほかの環境変数はそのまま渡す
 """
 from __future__ import annotations
 
 import socket
+import subprocess
 import sys
 import time
 from pathlib import Path
@@ -133,6 +137,28 @@ def test_missing_script_is_unavailable(tmp_path: Path) -> None:
     assert manager.start_all(settings)[0]["state"] == "unavailable"
 
 
+@pytest.mark.parametrize("extra", [{"mac_start": ""}, {"folder": "not-installed"}])
+def test_unused_server_port_is_left_alone(tmp_path: Path, extra: dict[str, str]) -> None:
+    port = _free_port()
+    settings = _demo_settings(tmp_path, "exit 0\n", port, **extra)
+    manager = ServerManager(tmp_path / "logs")
+    other = subprocess.Popen([sys.executable, "-m", "http.server", str(port), "--bind", "127.0.0.1"])
+    try:
+        deadline = time.time() + 20
+        while not port_is_open(port) and time.time() < deadline:
+            time.sleep(0.1)
+        assert port_is_open(port)
+
+        assert manager.list(settings)[0]["state"] == "unavailable"
+        assert manager.stop(settings, "demo")["state"] == "unavailable"
+        assert manager.stop_all(settings)[0]["state"] == "unavailable"
+        assert other.poll() is None
+        assert port_is_open(port)
+    finally:
+        other.kill()
+        other.wait(timeout=5)
+
+
 def test_default_servers_and_overrides() -> None:
     defaults = {config.server_id: config for config in server_configs(Settings())}
     assert defaults["gantt_react_myao"].port == 8000
@@ -232,6 +258,15 @@ Active Connections
 def test_decode_log_falls_back_to_cp932() -> None:
     assert decode_log("起動しました\r\n".encode("cp932")) == "起動しました\r\n"
     assert decode_log("起動しました".encode()) == "起動しました"
+    mixed = "開始します\r\n".encode("cp932") + "コピー先〜".encode()
+    assert decode_log(mixed) == "開始します\r\nコピー先〜"
+
+
+def test_child_env_makes_python_write_utf8(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.delenv("PYTHONIOENCODING", raising=False)
+    assert _child_env()["PYTHONIOENCODING"] == "utf-8"
+    monkeypatch.setenv("PYTHONIOENCODING", "cp932")
+    assert _child_env()["PYTHONIOENCODING"] == "cp932"  # 利用者の指定はそのまま
 
 
 def test_child_env_drops_port(monkeypatch: pytest.MonkeyPatch) -> None:

@@ -19,6 +19,8 @@
   - unavailable: フォルダや起動スクリプトが見つからない、この PC 用のスクリプトが無い
 - 停止: 停止スクリプトがあれば実行し、自分が起動したプロセス（子孫も含む）と、そのポートで待ち受けているプロセスを止める。
   自分自身（myao-patch-bridge）のプロセスは止めない。
+  この PC で使わないサーバー（この PC 用のスクリプトが無い、アプリのフォルダが無い）は、同じポートを別のソフトが
+  使っていても unavailable のままにして、止めない。
 - 落ちても自動では起こし直さない（状態を error にして知らせるだけ）。
 - パッチの適用（会社側）: 適用するアプリのフォルダから動いているサーバーを、適用の前に止め、適用の後に起動し直す
   （適用に失敗して元に戻したときも起動し直す）。止まっていたサーバーは起動しない。
@@ -176,10 +178,14 @@ def _child_env() -> dict[str, str]:
     PORT も外す。多くのアプリは PORT があればそのポートで待ち受けるので、外から入った PORT
     （旧版の start_patch_app.bat がブリッジ自身の 17345 を入れていた）が渡ると、子のアプリが
     17345 で起動しようとして「既に使われている」で失敗する。ブリッジ自身のポートの変数 BRIDGE_PORT も渡さない。
+
+    出力はログファイルへ向くので、そのままだと Windows の Python は cp932 で書き、cp932 に無い文字（〜 など）の
+    print で例外になる。ダブルクリックで起動したとき（窓へは何でも出せる）と同じように動くよう、UTF-8 にする。
     """
     env = dict(os.environ)
     for name in _CHILD_ENV_EXCLUDED:
         env.pop(name, None)
+    env.setdefault("PYTHONIOENCODING", "utf-8")
     venv = env.pop("VIRTUAL_ENV", "")
     env.pop("PYTHONHOME", None)
     env.pop("PYTHONPATH", None)
@@ -191,15 +197,20 @@ def _child_env() -> dict[str, str]:
 
 
 def decode_log(data: bytes) -> str:
-    """ログのバイト列を文字列にする（Windows の cmd.exe は日本語をシフトJISで出す）"""
-    try:
-        return data.decode("utf-8")
-    except UnicodeDecodeError:
-        pass
-    try:
-        return data.decode("cp932")
-    except UnicodeDecodeError:
-        return data.decode("utf-8", errors="replace")
+    """ログのバイト列を文字列にする。
+
+    Windows では1つのログに、cmd.exe のシフトJISと Python などの UTF-8 が混ざるので、行ごとに判定する。
+    """
+    return "\n".join(_decode_line(line) for line in data.split(b"\n"))
+
+
+def _decode_line(line: bytes) -> str:
+    for encoding in ("utf-8", "cp932"):
+        try:
+            return line.decode(encoding)
+        except UnicodeDecodeError:
+            continue
+    return line.decode("utf-8", errors="replace")
 
 
 def listening_pids(port: int) -> set[int]:
@@ -279,6 +290,14 @@ class ServerManager:
             return config.windows_stop if stop else config.windows_start
         return config.mac_stop if stop else config.mac_start
 
+    def _in_use(self, settings: Settings, config: ServerConfig) -> bool:
+        """この PC で使うサーバーか（この PC 用の起動スクリプトの指定があり、アプリのフォルダもある）
+
+        使わないサーバーのポートで何かが待ち受けていても、それは別のソフトなので、状態に数えず止めもしない。
+        """
+        folder = server_folder(settings, config)
+        return bool(self._script(config)) and folder is not None and folder.is_dir()
+
     def _unavailable_reason(self, settings: Settings, config: ServerConfig) -> str:
         script = self._script(config)
         if not script:
@@ -298,7 +317,7 @@ class ServerManager:
         message = ""
         with self._lock:
             launch = self._launches.get(config.server_id)
-        if port_is_open(config.port):
+        if (launch is not None or self._in_use(settings, config)) and port_is_open(config.port):
             state = "running"
         elif reason:
             state = "unavailable"
@@ -386,6 +405,8 @@ class ServerManager:
         config = self._config(settings, server_id)
         with self._lock:
             launch = self._launches.get(server_id)
+            if launch is None and not self._in_use(settings, config):
+                return self.describe(settings, config)
             if launch is not None:
                 launch.stopping = True
             self._run_stop_script(settings, config)
