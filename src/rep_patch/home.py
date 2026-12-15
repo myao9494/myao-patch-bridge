@@ -21,6 +21,8 @@
      （ここまでに失敗した場合は作りかけとコミットを破棄し、公開前のコミットの状態へ戻す。pushはしない）
   6. push成功後に公開済みコミットと連番を保存し、今回分軽量ZIPの生成・検証とGitHub Releases自動公開を行う
 - reset_repository_patches: 指定リポジトリのパッチ専用リポジトリ内パッケージ削除・インデックス再署名・pushおよび公開済みコミット・連番の初期化
+- last_publish_summary / retract_last_publish: 直近1回の公開を取り戻す。パッチ専用リポジトリを公開前の内容へ戻す新しいコミットを
+  通常のpushで送り、published_commit・last_sequence を公開前の値へ戻し、今回分ZIPと GitHub Release（タグも）を削除する
 """
 from __future__ import annotations
 
@@ -42,7 +44,13 @@ from .config import (
     repo_id_for,
 )
 from .errors import RepPatchError
-from .github import create_github_release, get_repo_slug, upload_release_asset
+from .github import (
+    GitHubApiError,
+    create_github_release,
+    delete_github_release,
+    get_repo_slug,
+    upload_release_asset,
+)
 from .git import (
     NETWORK_TIMEOUT_SECONDS,
     changed_paths,
@@ -570,7 +578,7 @@ def _publish_github_release(
     settings: Settings, patch_root: Path, bundle_path: Path, created: list[dict[str, Any]], label: str
 ) -> dict[str, str]:
     """GitHub Releases へ今回分ZIPを公開する。失敗しても公開処理全体は成功として扱い、理由を返す。"""
-    result = {"release_url": "", "download_url": "", "release_error": ""}
+    result: dict[str, Any] = {"release_url": "", "download_url": "", "release_error": ""}
     try:
         repo_slug = get_repo_slug(patch_root, settings.github_repo)
         tag_name = f"v{datetime.now(timezone.utc).strftime('%Y.%m.%d-%H%M%S')}"
@@ -583,6 +591,13 @@ def _publish_github_release(
             body="Myao Patch Bridge 自動パッチ公開\n\n" + "\n".join(body_lines),
         )
         result["release_url"] = release_data.get("html_url", "")
+        # 取り戻すときに消せるよう、作ったリリースを記録する（アップロードに失敗しても残る）
+        result["release_record"] = {
+            "repo_slug": repo_slug,
+            "release_id": release_data.get("id"),
+            "tag_name": tag_name,
+            "html_url": result["release_url"],
+        }
         upload_url = release_data.get("upload_url", "")
         if upload_url:
             asset_data = upload_release_asset(
@@ -650,6 +665,10 @@ def publish(
     now = datetime.now(timezone.utc)
     label = now.strftime("%Y-%m-%d")
     head_before = _head_commit(patch_root)
+    previous = {
+        repo_id: {"published_commit": cfg.published_commit, "last_sequence": cfg.last_sequence}
+        for repo_id, cfg in settings.repositories.items()
+    }
     try:
         _ensure_gitattributes(patch_root)
         for plan in plans:
@@ -670,15 +689,33 @@ def publish(
     except BaseException:
         _restore_patch_worktree(patch_root, head_before)
         raise
+    head_after = _head_commit(patch_root)
     # ここで失敗してもコミットは残り、次回の公開時に先頭でpushを再試行する
     _push(patch_root)
 
-    # 自宅側設定の published_commit および last_sequence を更新・保存
+    # 自宅側設定の published_commit および last_sequence を更新し、取り戻し用の記録と一緒に保存
     for manifest in created:
         config = settings.repositories.get(manifest["repo_id"])
         if config:
             config.published_commit = manifest["source_to_commit"]
             config.last_sequence = int(manifest["sequence"])
+    settings.last_publish = {
+        "published_at": now.isoformat(),
+        "head_before": head_before,
+        "head_after": head_after,
+        "packages": [
+            {
+                "repo_id": manifest["repo_id"],
+                "display_name": manifest.get("display_name", manifest["repo_id"]),
+                "sequence": int(manifest["sequence"]),
+                "previous_published_commit": previous.get(manifest["repo_id"], {}).get("published_commit", ""),
+                "previous_last_sequence": previous.get(manifest["repo_id"], {}).get("last_sequence", 0),
+            }
+            for manifest in created
+        ],
+        "bundle_path": "",
+        "release": {},
+    }
     store.save(settings)
 
     result: dict[str, Any] = {
@@ -721,10 +758,146 @@ def publish(
             "bundle_size": bundle_path.stat().st_size,
         }
     )
+    settings.last_publish["bundle_path"] = str(bundle_path)
+    store.save(settings)
 
     # GitHub Releases への自動公開（トークン設定時）
     if settings.github_token:
-        result.update(_publish_github_release(settings, patch_root, bundle_path, created, label))
+        release = _publish_github_release(settings, patch_root, bundle_path, created, label)
+        release_record = release.pop("release_record", None)
+        result.update(release)
+        if release_record:
+            settings.last_publish["release"] = release_record
+            store.save(settings)
+    return result
+
+
+RETRACT_NOTHING_MESSAGE = "取り戻せる公開がありません（この機能を入れる前の公開や、取り戻し済み・リセット後の公開は対象外です）"
+
+
+def last_publish_summary(settings: Settings) -> dict[str, Any] | None:
+    """「パッチを取り戻す」の確認に出す内容。取り戻せる公開が無ければ None"""
+    record = settings.last_publish or {}
+    if not record.get("head_after") or not record.get("packages"):
+        return None
+    release = record.get("release") or {}
+    return {
+        "published_at": record.get("published_at", ""),
+        "packages": [
+            {
+                "repo_id": item["repo_id"],
+                "display_name": item.get("display_name", item["repo_id"]),
+                "sequence": int(item["sequence"]),
+                "registered": item["repo_id"] in settings.repositories,
+            }
+            for item in record["packages"]
+        ],
+        "bundle_path": record.get("bundle_path", ""),
+        "bundle_exists": bool(record.get("bundle_path")) and Path(record["bundle_path"]).is_file(),
+        "release": {
+            "release_id": release.get("release_id"),
+            "tag_name": release.get("tag_name", ""),
+            "html_url": release.get("html_url", ""),
+        }
+        if release
+        else None,
+    }
+
+
+def _is_own_bundle(path: Path) -> bool:
+    """公開処理が作った今回分ZIPの名前か（それ以外のファイルは消さない）"""
+    return path.name.startswith("myao_app_patch_") and path.suffix == ".zip"
+
+
+def retract_last_publish(settings: Settings, store: SettingsStore) -> dict[str, Any]:
+    """
+    直近1回の公開を取り戻す。
+
+    パッチ専用リポジトリは履歴を書き換えず、公開前の内容に戻す新しいコミットを作って通常のpushで送る。
+    published_commit・last_sequence を公開前の値に戻すので、次の公開は同じ連番で作り直される。
+    会社側がすでにその連番を適用していると、作り直した同じ番号のパッチは「適用済み」として読み飛ばされるため、
+    会社側が取り込む前にだけ使う。
+    """
+    if settings.mode != "home":
+        raise RepPatchError("パッチの取り戻しは自宅モードでのみ実行できます")
+    record = settings.last_publish or {}
+    head_after = record.get("head_after", "")
+    if not head_after or not record.get("packages"):
+        raise RepPatchError(RETRACT_NOTHING_MESSAGE)
+    patch_root = Path(settings.patch_repo).expanduser()
+    ensure_repository(patch_root)
+    _ensure_patch_repo_clean(patch_root)
+    if _head_commit(patch_root) != head_after:
+        raise RepPatchError(
+            "パッチ専用リポジトリが公開後に変わっているため、取り戻せません"
+            "（別の公開やリセット、手作業のコミットがあります）"
+        )
+    # 公開時のpushが失敗していた場合は、ここで送ってから取り戻す（リモートと履歴を揃えるため）
+    _push_pending(patch_root)
+
+    head_before = record.get("head_before", "")
+    try:
+        # 追跡中のファイルをいったん全て外し、公開前のコミットの内容を取り出す
+        run_git(patch_root, ["rm", "-r", "-q", "--ignore-unmatch", "--", "."])
+        if head_before:
+            run_git(patch_root, ["checkout", head_before, "--", "."])
+        # 同梱した .gitignore の対象になったファイルは無視されたまま残るので、それも消す
+        run_git(patch_root, ["clean", "-fdx", "--", "packages"], check=False)
+        sequences = ", ".join(
+            f"{item.get('display_name', item['repo_id'])} #{int(item['sequence']):06d}" for item in record["packages"]
+        )
+        run_git(patch_root, ["commit", "--allow-empty", "-m", f"Retract patch package ({sequences})"])
+    except BaseException:
+        _restore_patch_worktree(patch_root, head_after)
+        raise
+
+    # 設定を公開前の値へ戻す（登録が外されたリポジトリは対象外）。ZIPやReleaseの削除より先に保存する
+    for item in record["packages"]:
+        config = settings.repositories.get(item["repo_id"])
+        if config:
+            config.published_commit = item.get("previous_published_commit", "")
+            config.last_sequence = int(item.get("previous_last_sequence", 0))
+    settings.last_publish = {}
+    store.save(settings)
+
+    result: dict[str, Any] = {
+        "retracted": True,
+        "message": f"直近の公開（{sequences}）を取り戻しました",
+        "packages": record["packages"],
+        "push_error": "",
+        "bundle_path": record.get("bundle_path", ""),
+        "bundle_deleted": False,
+        "bundle_error": "",
+        "release_deleted": False,
+        "release_error": "",
+    }
+    try:
+        _push(patch_root)
+    except RepPatchError as exc:
+        # コミットは残るので、次回の公開時に先頭でpushを再試行する
+        result["push_error"] = str(exc)
+
+    bundle_path = Path(record["bundle_path"]) if record.get("bundle_path") else None
+    if bundle_path and _is_own_bundle(bundle_path):
+        try:
+            if bundle_path.is_file():
+                bundle_path.unlink()
+            result["bundle_deleted"] = True
+        except OSError as exc:
+            result["bundle_error"] = str(exc)
+
+    release = record.get("release") or {}
+    if release:
+        try:
+            delete_github_release(
+                token=settings.github_token,
+                repo_slug=release.get("repo_slug", ""),
+                release_id=release.get("release_id"),
+                tag_name=release.get("tag_name", ""),
+            )
+            result["release_deleted"] = True
+        except (GitHubApiError, RepPatchError, OSError) as exc:
+            result["release_error"] = str(exc)
     return result
 
 
@@ -774,6 +947,8 @@ def reset_repository_patches(
     if new_baseline:
         config.baseline_commit = new_baseline
     settings.repositories[repo_id] = config
+    # パッチ専用リポジトリが公開時から変わったので、直近の公開はもう取り戻せない
+    settings.last_publish = {}
     store.save(settings)
 
     return {

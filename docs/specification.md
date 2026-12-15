@@ -65,6 +65,15 @@
   - **大文字小文字だけの名前変更**（`claude.md` → `CLAUDE.md`）では、古い名前を `deleted_files` に載せない（会社PCでは新旧が同じファイルを指すため）
   - **パッチ専用リポジトリのバイナリ保護**: `.gitattributes` に `packages/** binary` と `*.patch.part-* binary` を自動設定し、改行コード正規化による破損を防ぐ
   - **連番の継続**: 自宅側設定の `last_sequence` と、パッチ専用リポジトリに残る最新連番の大きい方から続ける
+  - 公開に成功すると、取り戻し用に直近の公開の記録（`last_publish`: 公開前後のパッチ専用リポジトリのコミット、各リポジトリの公開前の `published_commit` / `last_sequence`、今回分ZIPのパス、作ったReleaseのIDとタグ）を自宅側設定へ保存する。設定画面（`PUT /api/settings`）からは変更できない
+- **パッチを取り戻す**（`GET /api/home/last-publish`、`POST /api/home/retract`）: 入れ忘れがあったときに、**直近1回の公開だけ**を取り消して公開前の状態へ戻す。画面の「パッチを取り戻す」ボタンは記録がある時だけ表示し、消すもの（パッチと連番、今回分ZIP、GitHub Releaseとタグ）を確認ダイアログに列挙する
+  1. 記録が無い場合（この機能を入れる前の公開、取り戻し済み、パッチ履歴リセット後）は何もしない
+  2. パッチ専用リポジトリがクリーンで、先頭が記録した公開直後のコミットのままであることを確認する（別の公開・リセット・手作業のコミットがあれば拒否）。公開時のpushが失敗していた分は先にpushする
+  3. 履歴は書き換えず、公開前のコミットと同じ内容に戻す**新しいコミット**を作り、通常のpushで送る（force pushはしない）。前回までのパッケージと `package-index.json` も公開前の内容に戻る
+  4. 各リポジトリの `published_commit` と `last_sequence` を公開前の値に戻し、記録を消す。次の公開は**同じ連番**で、入れ忘れた分も含めて作り直される
+  5. 今回分ZIP（`myao_app_patch_*.zip` の名前のものだけ）を削除し、GitHub Releaseとそのタグを削除する（既に無ければ成功扱い）
+  - 手順3のコミット前に失敗した場合はパッチ専用リポジトリを元に戻す。pushの失敗、ZIP・Releaseの削除の失敗は取り戻し自体の失敗にせず、結果の `push_error` / `bundle_error` / `release_error` に返す（pushは次回の公開時に再試行）
+  - **会社側が取り込む前だけ使う**: 会社側は確定済み連番以下のパッチを読み飛ばすため、取り込み済みの番号を作り直しても適用されない。取り込み済みなら取り戻さず、入れ忘れた分を次のパッチとして公開する
 - **エディタ連携**: 各カードからローカルの Antigravity を開く（`POST /api/open-antigravity`）
 
 ### 会社モード (`company`)
@@ -155,6 +164,8 @@
 | `POST` | `/api/repositories/{repo_id}/reset` | 単一リポジトリのパッチ履歴リセット・リモート削除・#000001再開 |
 | `POST` | `/api/repositories/discover` | アプリルートからのリポジトリ自動再検出 |
 | `POST` | `/api/home/publish` | 自宅側パッチ作成・署名・公開（事前クリーン検証ガード付き、自宅モードのみ） |
+| `GET` | `/api/home/last-publish` | 取り戻せる直近の公開の内容（無ければ `null`） |
+| `POST` | `/api/home/retract` | 直近1回の公開を取り戻す（パッチ専用リポジトリ・連番を公開前へ戻し、今回分ZIPとGitHub Releaseを削除） |
 | `GET` | `/api/company/repositories` | 会社側リポジトリ一覧・状態取得 |
 | `DELETE` | `/api/company/repositories/{repo_id}` | 会社側リポジトリカード削除（除外設定） |
 | `GET` | `/api/company/downloads` | 会社側パッチZIP一覧取得 |

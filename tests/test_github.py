@@ -6,6 +6,7 @@ GitHub Releases 連携モジュール（rep_patch/github.py）の単体テスト
 - create_github_release: Releases作成APIを呼び出し、リリース情報を取得できること
 - upload_release_asset: ReleasesアセットアップロードAPIを呼び出し、ダウンロードURLを取得できること
 - API呼び出し失敗時に適切な例外（GitHubApiError）が発生すること
+- delete_github_release: リリースを削除してからタグを削除する。既に無い（404）ものは成功扱い、それ以外の失敗は例外
 """
 import io
 import json
@@ -17,6 +18,7 @@ import pytest
 
 from rep_patch.github import (
     create_github_release,
+    delete_github_release,
     GitHubApiError,
     parse_github_repo,
     upload_release_asset,
@@ -109,3 +111,35 @@ def test_upload_release_asset_success(tmp_path: Path):
         assert "name=myao_app_patch_20260909.zip" in req.get_full_url()
         assert req.headers["Authorization"] == "Bearer fake-token"
         assert req.headers["Content-type"] == "application/zip"
+
+
+def _http_error(url: str, code: int, message: str) -> urllib.error.HTTPError:
+    body = json.dumps({"message": message}).encode("utf-8")
+    return urllib.error.HTTPError(url=url, code=code, msg=message, hdrs=None, fp=io.BytesIO(body))
+
+
+def test_delete_github_release_deletes_release_then_tag():
+    mock_response = MagicMock()
+    mock_response.read.return_value = b""  # 204 No Content
+    mock_response.__enter__.return_value = mock_response
+    with patch("urllib.request.urlopen", return_value=mock_response) as mock_urlopen:
+        delete_github_release(
+            token="fake-token", repo_slug="owner/patches", release_id=999, tag_name="v2026.12.15-010203"
+        )
+    requests = [call.args[0] for call in mock_urlopen.call_args_list]
+    assert [(req.get_method(), req.get_full_url()) for req in requests] == [
+        ("DELETE", "https://api.github.com/repos/owner/patches/releases/999"),
+        ("DELETE", "https://api.github.com/repos/owner/patches/git/refs/tags/v2026.12.15-010203"),
+    ]
+    assert requests[0].headers["Authorization"] == "Bearer fake-token"
+
+
+def test_delete_github_release_ignores_missing_but_raises_other_errors():
+    missing = _http_error("https://api.github.com/x", 404, "Not Found")
+    with patch("urllib.request.urlopen", side_effect=[missing, missing]):
+        delete_github_release(token="t", repo_slug="owner/patches", release_id=1, tag_name="v1")
+
+    forbidden = _http_error("https://api.github.com/x", 403, "Resource not accessible")
+    with patch("urllib.request.urlopen", side_effect=forbidden):
+        with pytest.raises(GitHubApiError, match="403"):
+            delete_github_release(token="t", repo_slug="owner/patches", release_id=1, tag_name="v1")

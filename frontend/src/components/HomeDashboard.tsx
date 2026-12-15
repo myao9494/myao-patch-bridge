@@ -3,7 +3,8 @@
  *
  * 仕様:
  * - 未公開コミット数と公開対象数の表示
- * - ツールバー: リポジトリ追加、会社環境検証（一括）、再検出、更新、パッチ作成・公開
+ * - ツールバー: リポジトリ追加、会社環境検証（一括）、再検出、更新、パッチ作成・公開、
+ *   パッチを取り戻す（直近の公開の記録がある時だけ表示）
  * - 公開対象の一括選択・解除
  * - リポジトリカード: 有効/無効トグル、固定ブランチ・初期導入地点・検証の除外パターンの編集と保存、
  *   検証結果の表示、個別検証、パッチ履歴リセット、Antigravityで開く、カード削除
@@ -25,9 +26,10 @@ import {
   Sparkles,
   Square,
   Trash2,
+  Undo2,
 } from "lucide-react";
 import { joinPatterns, parsePatterns, shortHash } from "../format";
-import type { CleanVerificationResult, Repository } from "../types";
+import type { CleanVerificationResult, LastPublishSummary, Repository } from "../types";
 import { EmptyState } from "./common";
 
 export function HomeDashboard(props: {
@@ -39,6 +41,8 @@ export function HomeDashboard(props: {
   onVerifyAll: () => void;
   onVerifyRepo: (repo: Repository) => void;
   onPublish: () => void;
+  lastPublish: LastPublishSummary | null;
+  onRetract: () => void;
   onUpdateRepo: (id: string, value: Partial<Repository>) => void;
   onSaveRepo: (repo: Repository) => void;
   onDeleteRepo: (repo: Repository) => void;
@@ -76,6 +80,15 @@ export function HomeDashboard(props: {
         <button className="button dark" onClick={props.onPublish} disabled={!someEnabled}>
           <CloudUpload size={17} />パッチを作成・公開
         </button>
+        {props.lastPublish && (
+          <button
+            className="button ghost"
+            onClick={props.onRetract}
+            title="直近の公開を取り消し、公開前の状態に戻します（会社側が取り込む前だけ）"
+          >
+            <Undo2 size={17} />パッチを取り戻す
+          </button>
+        )}
       </div>
     </section>
 

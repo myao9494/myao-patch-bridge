@@ -3,7 +3,7 @@
 
 仕様:
 - RepositoryConfig: 単一リポジトリの設定（repo_id, display_name, path, kind, enabled, branch, baseline_commit, published_commit, last_sequence, clean_verify_ignore_patterns）
-- Settings: アプリケーション全体設定（mode, 各種ルートパス, パスワード, 待受ホスト・ポート, 分割サイズ, repositories, company_excluded_repo_ids, github_token, github_repo, servers）
+- Settings: アプリケーション全体設定（mode, 各種ルートパス, パスワード, 待受ホスト・ポート, 分割サイズ, repositories, company_excluded_repo_ids, github_token, github_repo, servers, last_publish）
   - servers: 管理するサーバーの既定値（servers.py の DEFAULT_SERVERS）への上書き。サーバーID → 項目と値
 - SettingsStore: 設定のローカルJSON永続化（data/settings.local.json）
   - load: 保存済みの設定をそのまま返す（保存してよい値）
@@ -127,6 +127,8 @@ class Settings:
     github_repo: str = ""
     repositories: dict[str, RepositoryConfig] = field(default_factory=dict)
     servers: dict[str, dict[str, Any]] = field(default_factory=dict)
+    # 直近の公開の記録（「パッチを取り戻す」で使う）。公開処理と取り戻し処理だけが書き換える
+    last_publish: dict[str, Any] = field(default_factory=dict)
 
     @classmethod
     def from_dict(cls, value: dict[str, Any]) -> Settings:
@@ -192,7 +194,7 @@ def _is_int(value: object) -> bool:
 
 class SettingsStore:
     # 設定画面（PUT /api/settings）からは変更させないキー。リポジトリ登録は専用APIだけが書き換える。
-    _UPDATE_IGNORED_KEYS = frozenset({"repositories", "servers"})
+    _UPDATE_IGNORED_KEYS = frozenset({"repositories", "servers", "last_publish"})
     _SECRET_KEYS = ("patch_password", "github_token")
 
     def __init__(self, path: Path = SETTINGS_PATH, overrides: dict[str, Any] | None = None):

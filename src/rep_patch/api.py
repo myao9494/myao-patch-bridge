@@ -10,7 +10,7 @@ Myao Patch Bridge のローカル REST API サーバー
 - 設定管理（GET/PUT /api/settings）
 - リポジトリ管理（GET /api/repositories, POST /api/repositories, PUT /api/repositories/{repo_id}, DELETE /api/repositories/{repo_id}, POST /api/repositories/{repo_id}/reset, POST /api/repositories/discover）
 - 会社側クリーン環境シミュレーション検証（POST /api/repositories/{repo_id}/verify, POST /api/home/verify-all）
-- 自宅パッチ公開（POST /api/home/publish）
+- 自宅パッチ公開（POST /api/home/publish）、直近の公開の取り戻し（GET /api/home/last-publish, POST /api/home/retract）
 - 会社パッチ適用・検証・コミット・一覧・カード削除・適用開始番号初期化（GET /api/company/repositories, DELETE /api/company/repositories/{repo_id}, GET /api/company/downloads, POST /api/company/inspect, POST /api/company/apply-all, POST /api/company/retry, POST /api/company/commit-pending, POST /api/company/repositories/{repo_id}/sequence, POST /api/company/repositories/sequence-all）
 - エディタ起動（POST /api/open-vscode, POST /api/open-antigravity）
 - 診断機能（GET /api/diagnostics）
@@ -53,7 +53,9 @@ from .home import (
     delete_repository,
     discover_repositories,
     publish,
+    last_publish_summary,
     reset_repository_patches,
+    retract_last_publish,
     scan_repositories,
     update_repository,
 )
@@ -274,6 +276,15 @@ def create_app(store: SettingsStore | None = None) -> FastAPI:
         skip = payload.skip_verification if payload else False
         skip_remote = payload.skip_remote_check if payload else False
         return publish(settings, settings_store, skip_verification=skip, skip_remote_check=skip_remote)
+
+    @app.get("/api/home/last-publish")
+    def get_last_publish() -> dict[str, Any]:
+        return {"last_publish": last_publish_summary(settings_store.load())}
+
+    @app.post("/api/home/retract")
+    @exclusive
+    def retract_publish() -> dict[str, Any]:
+        return retract_last_publish(settings_store.load(), settings_store)
 
     @app.get("/api/company/repositories")
     def company_repositories() -> dict[str, Any]:

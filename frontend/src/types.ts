@@ -167,6 +167,26 @@ export interface PublishResult {
   warnings?: string[];
 }
 
+/** 「パッチを取り戻す」の確認に出す、直近の公開の内容（GET /api/home/last-publish） */
+export interface LastPublishSummary {
+  published_at: string;
+  packages: { repo_id: string; display_name: string; sequence: number; registered: boolean }[];
+  bundle_path: string;
+  bundle_exists: boolean;
+  release: { release_id: number | null; tag_name: string; html_url: string } | null;
+}
+
+export interface RetractResult {
+  retracted: boolean;
+  message: string;
+  push_error: string;
+  bundle_path: string;
+  bundle_deleted: boolean;
+  bundle_error: string;
+  release_deleted: boolean;
+  release_error: string;
+}
+
 export interface CleanVerificationResult {
   valid: boolean;
   repo_id: string;

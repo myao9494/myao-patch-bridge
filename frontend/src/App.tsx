@@ -25,12 +25,14 @@ import {
   type CompanyRepository,
   type DiagnosticsResult,
   type DownloadPackage,
+  type LastPublishSummary,
   type OperationResult,
   type PackageSummary,
   type PublishResult,
   type Repository,
   type RepositoryCreatePayload,
   type ResetResult,
+  type RetractResult,
   type SequenceInitResult,
   type Settings,
   type VerifyAllSummary,
@@ -77,6 +79,7 @@ function editableSettings(settings: Settings): Partial<Settings> {
 export default function App() {
   const [settings, setSettings] = useState<Settings>(emptySettings);
   const [repositories, setRepositories] = useState<Repository[]>([]);
+  const [lastPublish, setLastPublish] = useState<LastPublishSummary | null>(null);
   const [drawer, setDrawer] = useState(false);
   const [addModalOpen, setAddModalOpen] = useState(false);
   const [resetModalRepo, setResetModalRepo] = useState<Repository | null>(null);
@@ -115,6 +118,9 @@ export default function App() {
   const loadRepositories = useCallback(async () => {
     const value = await api<{ repositories: Repository[] }>("/api/repositories");
     setRepositories(value.repositories);
+    // 公開・リセットのあとに必ず通るので、取り戻せる公開の有無もここで読み直す
+    const last = await api<{ last_publish: LastPublishSummary | null }>("/api/home/last-publish").catch(() => null);
+    setLastPublish(last?.last_publish ?? null);
   }, []);
 
   const loadDownloads = useCallback(async () => {
@@ -411,6 +417,37 @@ export default function App() {
     }
   };
 
+  const retract = async () => {
+    if (!lastPublish) return;
+    const lines = [
+      "直近の公開を取り戻します。次のものを消して、公開前の状態に戻します:",
+      "",
+      ...lastPublish.packages.map((p) => `・パッチ ${p.display_name} ${formatSequence(p.sequence)}`),
+      lastPublish.bundle_exists ? `・今回分ZIP ${lastPublish.bundle_path}` : "",
+      lastPublish.release ? `・GitHub Release とタグ ${lastPublish.release.tag_name}` : "",
+      "",
+      "取り戻したあと、次の公開は同じ番号で作り直されます。",
+      "【注意】会社側でこのパッチをもう取り込んだ場合は取り戻さないでください。",
+      "同じ番号の作り直しは会社側で「適用済み」として読み飛ばされます。その場合は入れ忘れた分を次のパッチとして公開してください。",
+      "",
+      "取り戻しますか？",
+    ].filter((line, index, all) => line !== "" || all[index - 1] !== "");
+    if (!confirm(lines.join("\n"))) return;
+    const res = await perform("直近の公開を取り戻し中", () =>
+      api<RetractResult>("/api/home/retract", { method: "POST" })
+    );
+    if (res) {
+      let msg = res.message;
+      if (res.push_error) msg += `\n(pushできませんでした。次回の公開時に送ります: ${res.push_error})`;
+      if (res.bundle_deleted) msg += `\n今回分ZIPを削除しました`;
+      else if (res.bundle_error) msg += `\n(今回分ZIPを削除できませんでした: ${res.bundle_error})`;
+      if (res.release_deleted) msg += `\nGitHub Release とタグを削除しました`;
+      else if (res.release_error) msg += `\n(GitHub Release を削除できませんでした。GitHub上で手動で削除してください: ${res.release_error})`;
+      setNotice(msg);
+    }
+    await loadRepositories().catch(() => undefined);
+  };
+
   const inspect = async () => {
     if (!selectedZip) return;
     const value = await perform("ZIPを検証中", () =>
@@ -595,6 +632,8 @@ export default function App() {
             onVerifyAll={verifyAll}
             onVerifyRepo={verifyRepo}
             onPublish={publish}
+            lastPublish={lastPublish}
+            onRetract={retract}
             onUpdateRepo={updateRepo}
             onSaveRepo={saveRepository}
             onDeleteRepo={deleteRepository}
