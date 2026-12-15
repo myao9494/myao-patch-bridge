@@ -6,7 +6,8 @@
   サーバーIDごとの値を書くと、その項目だけを上書きできる（`enabled: false` で一覧から外す）。
   `servers` は設定画面のAPI（PUT /api/settings）からは変えられない。起動できるのは、登録した起動スクリプトだけ。
 - アプリのフォルダは、`path` があればそれ、無ければ自宅モードは `apps_root`、会社モードは `company_apps_root` の下の `folder`。
-- 起動スクリプトは、Windows は `windows_start`（cmd.exe）、それ以外は `mac_start`（bash）。この PC 用のスクリプトが
+- 起動スクリプトは、Windows は `windows_start`（cmd.exe）、それ以外は `mac_start`（先頭の `#!` の処理系。
+  `#!/bin/zsh` なら zsh。`#!` が無い、または処理系が見つからなければ bash）。停止スクリプトも同じ。この PC 用のスクリプトが
   無いサーバーは「この PC では使わない」として表示だけする。
 - 起動は切り離して行う（新しいプロセスグループ、標準入力は空、Windows は窓を出さない）。
   myao-patch-bridge を止めても、起動したサーバーは止まらない。
@@ -170,6 +171,24 @@ def port_is_open(port: int, host: str = "127.0.0.1", timeout: float = 0.3) -> bo
 
 
 _CHILD_ENV_EXCLUDED = ("PORT", "BRIDGE_PORT")
+
+
+def script_command(script: Path) -> list[str]:
+    """
+    Mac/Linux で起動・停止スクリプトを実行するコマンド。先頭の `#!` の処理系で実行する
+    （zsh 用のスクリプトを bash で実行すると、`${0:A:h}` などが働かずに失敗する）。
+    実行権限が無くても動くよう、スクリプトを直接は実行せず処理系に渡す。
+    """
+    try:
+        with script.open("rb") as handle:
+            first = handle.readline(512)
+    except OSError:
+        first = b""
+    if first.startswith(b"#!"):
+        parts = first[2:].decode("utf-8", errors="replace").strip().split()
+        if parts and Path(parts[0]).is_file():
+            return [*parts, str(script)]
+    return ["/bin/bash", str(script)]
 
 
 def _child_env() -> dict[str, str]:
@@ -394,7 +413,7 @@ class ServerManager:
             command = ["cmd.exe", "/d", "/c", str(script)]
             options["creationflags"] = flags
         else:
-            command = ["/bin/bash", str(script)]
+            command = script_command(script)
             options["start_new_session"] = True
         try:
             return subprocess.Popen(command, **options)
@@ -455,7 +474,7 @@ class ServerManager:
         folder = server_folder(settings, config)
         if not name or folder is None or not (folder / name).is_file():
             return
-        command = ["cmd.exe", "/d", "/c", str(folder / name)] if is_windows() else ["/bin/bash", str(folder / name)]
+        command = ["cmd.exe", "/d", "/c", str(folder / name)] if is_windows() else script_command(folder / name)
         self.log_dir.mkdir(parents=True, exist_ok=True)
         with self.log_path(config.server_id).open("ab") as log:
             log.write(f"=== {time.strftime('%Y-%m-%d %H:%M:%S')} 停止: {folder / name} ===\n".encode())

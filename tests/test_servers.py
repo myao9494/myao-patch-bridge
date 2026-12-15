@@ -17,6 +17,10 @@
 - test_parse_netstat_listeners: Windows の netstat の出力から、そのポートで待ち受けるプロセスIDを取り出す
 - test_decode_log_falls_back_to_cp932: Windows の cmd.exe の出力（シフトJIS）も、UTF-8 の行と混ざっていても読める
 - test_child_env_makes_python_write_utf8: 子の Python は UTF-8 で出力する（ログへ向けた cp932 では出せない文字で落ちないように）
+- test_script_command_follows_shebang: Mac/Linux では起動・停止スクリプトを先頭の #! の処理系で実行する
+  （#!/bin/zsh なら zsh、#!/usr/bin/env bash なら env bash）。#! が無い、または処理系が無ければ bash
+- test_zsh_start_script_runs_with_zsh: #!/bin/zsh の起動スクリプト（zsh だけの ${0:A:h} で隣のファイルを読む）が起動できる
+  （redmine_test の start_redmine.sh が bash で実行されて失敗していた）
 - test_child_env_drops_port: 子のアプリへ PORT と BRIDGE_PORT を渡さない（PORT を見るアプリがブリッジの 17345 で起動しようとして失敗するため）。
   ほかの環境変数はそのまま渡す
 """
@@ -40,6 +44,7 @@ from rep_patch.servers import (
     decode_log,
     parse_netstat_listeners,
     port_is_open,
+    script_command,
     server_configs,
 )
 
@@ -279,3 +284,40 @@ def test_child_env_drops_port(monkeypatch: pytest.MonkeyPatch) -> None:
     assert "PORT" not in env
     assert "BRIDGE_PORT" not in env
     assert env["MYAO_TEST_KEEP"] == "kept"
+
+
+def test_script_command_follows_shebang(tmp_path: Path) -> None:
+    zsh_script = tmp_path / "zsh.sh"
+    zsh_script.write_text("#!/bin/zsh\necho hi\n", encoding="utf-8")
+    env_script = tmp_path / "env.sh"
+    env_script.write_text("#!/usr/bin/env bash\necho hi\n", encoding="utf-8")
+    plain_script = tmp_path / "plain.sh"
+    plain_script.write_text("echo hi\n", encoding="utf-8")
+    missing_script = tmp_path / "missing.sh"
+    missing_script.write_text("#!/no/such/shell -e\necho hi\n", encoding="utf-8")
+    crlf_script = tmp_path / "crlf.sh"
+    crlf_script.write_bytes(b"#!/bin/sh\r\necho hi\r\n")
+
+    assert script_command(zsh_script) == ["/bin/zsh", str(zsh_script)]
+    assert script_command(env_script) == ["/usr/bin/env", "bash", str(env_script)]
+    assert script_command(plain_script) == ["/bin/bash", str(plain_script)]
+    assert script_command(missing_script) == ["/bin/bash", str(missing_script)]
+    assert script_command(crlf_script) == ["/bin/sh", str(crlf_script)]
+
+
+@pytest.mark.skipif(not Path("/bin/zsh").exists(), reason="zsh が無い")
+def test_zsh_start_script_runs_with_zsh(tmp_path: Path) -> None:
+    port = _free_port()
+    body = (
+        "#!/bin/zsh\n"
+        'source "${0:A:h}/env.sh"\n'
+        'echo "loaded $DEMO_NAME"\n'
+        f'exec "{sys.executable}" -m http.server {port} --bind 127.0.0.1\n'
+    )
+    settings = _demo_settings(tmp_path, body, port)
+    (tmp_path / "apps" / "demo" / "env.sh").write_text("DEMO_NAME=zsh-demo\n", encoding="utf-8")
+    manager = ServerManager(tmp_path / "logs")
+    manager.start(settings, "demo")
+    assert _wait_state(manager, settings, "running")["state"] == "running"
+    assert any("loaded zsh-demo" in line for line in manager.log_tail(settings, "demo")["lines"])
+    assert manager.stop(settings, "demo")["state"] == "stopped"
