@@ -60,21 +60,53 @@ def test_is_allowed_client_ip_loopback(host: str) -> None:
 @pytest.mark.parametrize(
     "host",
     [
-        "10.0.0.1",
-        "172.16.0.1",
-        "172.31.255.254",
-        "192.168.1.100",
         "100.64.0.1",  # Tailscale / CGNAT
         "100.100.100.100",  # Tailscale
-        "fd7a:115c:a1e0::1",  # Tailscale IPv6 / ULA
-        "fe80::1",  # リンクローカル
+        "fd7a:115c:a1e0::1",  # Tailscale IPv6
     ],
 )
-def test_is_allowed_client_ip_vpn_and_private(host: str) -> None:
-    # allow_vpn=False の場合は拒否
+def test_is_allowed_client_ip_tailscale(host: str) -> None:
+    # allow_vpn=False（待受がループバック）の場合は拒否
     assert is_allowed_client_ip(host, allow_vpn=False) is False
-    # allow_vpn=True の場合は許可
+    # allow_vpn=True の場合、既定（access.local.json が無い）でも Tailscale は許可
     assert is_allowed_client_ip(host, allow_vpn=True) is True
+
+
+@pytest.mark.parametrize("host", ["10.0.0.1", "172.16.0.1", "172.31.255.254", "192.168.1.100", "fe80::1", "fd00::1"])
+def test_private_networks_need_access_file(host: str) -> None:
+    """家の LAN などは、既定では使えない（access.local.json の allowedClients に書いたときだけ）"""
+    assert is_allowed_client_ip(host, allow_vpn=True) is False
+    networks = security.load_client_policy(None, {"allowedClients": ["127.0.0.1", "10.0.0.0/8", "172.16.0.0/12",
+                                                                     "192.168.0.0/16", "fe80::/10", "fd00::/8"]}).networks
+    assert is_allowed_client_ip(host, allow_vpn=True, networks=networks) is True
+    assert is_allowed_client_ip(host, allow_vpn=False, networks=networks) is False  # 待受がループバックなら外は使えない
+
+
+def test_client_policy_file(tmp_path, monkeypatch) -> None:
+    """access.local.json（gantt・excalidraw・file_manager・Local-fulltext-search と同じ書き方）"""
+    monkeypatch.delenv("MYAO_ACCESS_FILE", raising=False)
+    path = tmp_path / "access.local.json"
+    assert security.ClientPolicyStore(path).current().networks == security.load_client_policy(None, {}).networks
+    path.write_text('{"allowedClients": ["127.0.0.1", "192.168.1.0/24"], "extraHosts": ["Mac-Mini"]}', encoding="utf-8")
+    store = security.ClientPolicyStore(path)
+    policy = store.current()
+    assert is_allowed_client_ip("192.168.1.20", allow_vpn=True, networks=policy.networks) is True
+    assert is_allowed_client_ip("100.64.0.1", allow_vpn=True, networks=policy.networks) is False  # 書いたもので置き換える
+    assert policy.extra_hosts == frozenset({"mac-mini"})
+    # 壊れたら既定（いちばん狭い）に戻る
+    import os
+
+    path.write_text("{broken", encoding="utf-8")
+    os.utime(path, (1, 1))
+    assert store.current().networks == security.load_client_policy(None, {}).networks
+
+
+@pytest.mark.parametrize("data", [{"allowedClients": []}, {"allowedClients": ["nope"]}, {"allowedClients": "x"}, {"extraHosts": "x"}])
+def test_client_policy_rejects_bad_values(data) -> None:
+    from rep_patch.errors import RepPatchError
+
+    with pytest.raises(RepPatchError):
+        security.load_client_policy(None, data)
 
 
 @pytest.mark.parametrize(

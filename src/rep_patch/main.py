@@ -60,7 +60,7 @@ def main() -> None:
         "--allow-vpn",
         "--vpn",
         action="store_true",
-        help="VPN/プライベートネットワークからのアクセスを許可（0.0.0.0 でリッスン）",
+        help="Tailscale（と access.local.json の allowedClients）からのアクセスを許可（0.0.0.0 でリッスン）",
     )
     parser.add_argument("--no-browser", action="store_true", help="Edge/ブラウザを自動で開かない")
     args = parser.parse_args()

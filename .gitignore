@@ -14,3 +14,6 @@ data/*.log
 data/tmp/
 data/server_logs/
 .DS_Store
+
+# この PC の接続元の設定（例: access.example.json）
+access.local.json

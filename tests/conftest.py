@@ -26,6 +26,8 @@ def isolated_environment(tmp_path_factory: pytest.TempPathFactory, monkeypatch: 
         encoding="utf-8",
     )
     monkeypatch.setenv("HOME", str(home))
+    # この PC の接続元の設定（access.local.json）を読まない（無いファイル = 既定）
+    monkeypatch.setenv("MYAO_ACCESS_FILE", str(home / "access.local.json"))
     monkeypatch.setenv("USERPROFILE", str(home))
     monkeypatch.setenv("GIT_CONFIG_GLOBAL", str(global_config))
     monkeypatch.setenv("GIT_CONFIG_NOSYSTEM", "1")

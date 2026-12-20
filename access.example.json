@@ -1,0 +1,6 @@
+{
+  "_説明": "この PC で使う接続元の設定の例。access.local.json という名前でコピーして書き換える（access.local.json は Git に入れない）。書き換えると次のリクエストから効く（再起動は要らない）。allowedClients は使ってよい接続元の IP・範囲（既定は、この PC と Tailscale だけ）。家の LAN から使うなら \"192.168.1.0/24\" のように足す。extraHosts は、ブラウザの URL に使うホスト名で、localhost・IP アドレス・*.ts.net・この PC のホスト名のほかに使うもの。extraOrigins は、ほかの画面（例: app://obsidian.md）から書き込みをさせるときのオリジン。",
+  "allowedClients": ["127.0.0.1", "::1", "100.64.0.0/10", "fd7a:115c:a1e0::/48"],
+  "extraHosts": [],
+  "extraOrigins": []
+}

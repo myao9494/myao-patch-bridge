@@ -7,7 +7,10 @@
   - 鍵はパスワードからPBKDF2で導出し、同じパスワードの導出結果はプロセス内でキャッシュする
 - safe_relative_path / safe_repo_path: パストラバーサル防止および安全な相対パス解決
   - Gitの管理領域（.git 配下）を指すパスは拒否する
-- is_allowed_client_ip: 接続元IP（ローカルループバックおよびVPN/プライベートネットワーク）の検証
+- is_allowed_client_ip: 接続元IPの検証（ループバックは常に。待受がループバックでなければ、access.local.json の
+  allowedClients。既定は Tailscale（100.64.0.0/10・fd7a:115c:a1e0::/48）だけ）
+- load_client_policy / ClientPolicyStore: リポジトリの直下の access.local.json（Git に入れない。例は access.example.json）。
+  gantt・excalidraw・file_manager・Local-fulltext-search の access_control.py と同じ書き方（allowedClients・extraHosts）
 - is_allowed_host_header: Hostヘッダーの検証（DNSリバインディング対策）
 """
 from __future__ import annotations
@@ -16,7 +19,11 @@ import hashlib
 import hmac
 import ipaddress
 import json
+import logging
+import os
+import threading
 from collections.abc import Iterable
+from dataclasses import dataclass, field
 from functools import lru_cache
 from pathlib import Path, PurePosixPath
 from typing import Any
@@ -25,21 +32,101 @@ from .errors import PackageValidationError, RepPatchError
 
 SIGNATURE_SALT = b"myao-rep-patch-manifest-v1"
 PBKDF2_ROUNDS = 200_000
-_TAILSCALE_CGNAT_NETWORK = ipaddress.ip_network("100.64.0.0/10")
 _TAILSCALE_DNS_SUFFIX = ".ts.net"
 
+logger = logging.getLogger(__name__)
 
-def is_allowed_client_ip(client_host: str, allow_vpn: bool = False) -> bool:
+ACCESS_FILE_NAME = "access.local.json"
+# テストで設定ファイルの場所を差し替える（ほかのアプリと同じ名前）
+ACCESS_FILE_ENV = "MYAO_ACCESS_FILE"
+DEFAULT_ALLOWED_CLIENTS = ("127.0.0.1", "::1", "100.64.0.0/10", "fd7a:115c:a1e0::/48")
+
+IPNetwork = ipaddress.IPv4Network | ipaddress.IPv6Network
+
+
+def _networks(values: Iterable[Any]) -> tuple[IPNetwork, ...]:
+    found = []
+    for value in values:
+        try:
+            found.append(ipaddress.ip_network(str(value).strip(), strict=False))
+        except ValueError as exc:
+            raise RepPatchError(f"allowedClients の「{value}」は IP アドレスか範囲（例: 100.64.0.0/10）ではありません") from exc
+    return tuple(found)
+
+
+_DEFAULT_NETWORKS = _networks(DEFAULT_ALLOWED_CLIENTS)
+
+
+@dataclass(frozen=True)
+class ClientPolicy:
+    """使ってよい接続元（待受がループバックでないとき）と、足すホスト名"""
+
+    networks: tuple[IPNetwork, ...] = _DEFAULT_NETWORKS
+    extra_hosts: frozenset[str] = field(default_factory=frozenset)
+
+
+def load_client_policy(path: Path | None, data: Any = None) -> ClientPolicy:
+    """access.local.json を読む（data を渡せばそれを使う）。無ければ既定。形が違えば RepPatchError"""
+    if data is None:
+        if path is None or not path.exists():
+            return ClientPolicy()
+        try:
+            data = json.loads(path.read_text(encoding="utf-8"))
+        except (OSError, ValueError) as exc:
+            raise RepPatchError(f"{path.name} を JSON として読めません: {exc}") from exc
+    if not isinstance(data, dict):
+        raise RepPatchError(f"{ACCESS_FILE_NAME} は {{...}} の形にしてください")
+    clients = data.get("allowedClients")
+    if clients is not None and (not isinstance(clients, list) or not clients):
+        raise RepPatchError("allowedClients は IP アドレス・範囲の一覧にしてください（空にはできません）")
+    hosts = data.get("extraHosts")
+    if hosts is not None and (not isinstance(hosts, list) or not all(isinstance(h, str) for h in hosts)):
+        raise RepPatchError("extraHosts は文字列の一覧にしてください")
+    return ClientPolicy(
+        networks=_networks(clients) if clients is not None else _DEFAULT_NETWORKS,
+        extra_hosts=frozenset(h.strip().lower().rstrip(".") for h in hosts or [] if h.strip()),
+    )
+
+
+class ClientPolicyStore:
+    """access.local.json を、変わったときだけ読み直す。読めなければ既定（いちばん狭い）を使い、理由をログに出す"""
+
+    def __init__(self, default_path: Path):
+        self.default_path = default_path
+        self._lock = threading.Lock()
+        self._key: tuple[str, float | None] | None = None
+        self._policy = ClientPolicy()
+
+    def current(self) -> ClientPolicy:
+        override = os.environ.get(ACCESS_FILE_ENV, "").strip()
+        path = Path(override) if override else self.default_path
+        try:
+            mtime: float | None = path.stat().st_mtime
+        except OSError:
+            mtime = None
+        key = (str(path), mtime)
+        with self._lock:
+            if key != self._key:
+                try:
+                    self._policy = load_client_policy(path)
+                except RepPatchError as exc:
+                    logger.warning("接続元の設定を読めないので、既定（この PC と Tailscale だけ）にします: %s", exc)
+                    self._policy = ClientPolicy()
+                self._key = key
+            return self._policy
+
+
+def is_allowed_client_ip(
+    client_host: str, allow_vpn: bool = False, networks: tuple[IPNetwork, ...] = _DEFAULT_NETWORKS
+) -> bool:
     """
     接続元クライアントIPが許可されているかを検証する。
 
     仕様:
     - ループバック（127.0.0.0/8, ::1, localhost）は常に許可
-    - allow_vpn が True の場合:
-      - プライベートネットワーク（RFC 1918 / IPv6 ULA）
-      - Tailscale CGNAT（100.64.0.0/10）
-      - リンクローカル（fe80::/10, 169.254.0.0/16）
-      からのアクセスを許可
+    - allow_vpn が True（待受がループバックでない）の場合: networks（access.local.json の allowedClients。
+      既定はこの PC と Tailscale（100.64.0.0/10・fd7a:115c:a1e0::/48））の中の IP を許可。
+      家の LAN（192.168.x など）は、allowedClients に書いたときだけ
     - パブリックIPや不正なホスト文字列は拒否
     """
     if not client_host:
@@ -59,10 +146,7 @@ def is_allowed_client_ip(client_host: str, allow_vpn: bool = False) -> bool:
         return True
 
     if allow_vpn:
-        if ip.is_private or ip.is_link_local:
-            return True
-        if ip.version == 4 and ip in _TAILSCALE_CGNAT_NETWORK:
-            return True
+        return any(ip in network for network in networks)
 
     return False
 

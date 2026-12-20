@@ -116,7 +116,7 @@ stateDiagram-v2
 
 - Reactのビルド成果物をPython APIと同梱
 - 既定は `127.0.0.1:17345` のローカル固定オリジン
-- 設定ドロワーまたは起動引数（`--allow-vpn` / `--host 0.0.0.0`）により、VPN（Tailscale等）やプライベートLANからの待受に対応
+- 設定ドロワーまたは起動引数（`--allow-vpn` / `--host 0.0.0.0`）により、VPN（Tailscale等）からの待受に対応（使える接続元は `access.local.json` の `allowedClients`。既定は Tailscale だけ。docs/security.md）
 - Edge/Chrome等のブラウザからPWAとしてインストール可能
 - Service Workerは静的UIだけをキャッシュ
 - API、パス、ZIP、ログはキャッシュしない

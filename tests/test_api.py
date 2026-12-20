@@ -449,20 +449,37 @@ def test_api_vpn_access_permission(tmp_path) -> None:
     # 2. listen_host="0.0.0.0" の場合
     store.update({"listen_host": "0.0.0.0"})
 
-    # プライベートIPからのアクセスは200
-    assert make_client(store, "192.168.1.50").get("/api/health").status_code == 200
-
-    # Tailscale IP (100.64.0.5) からのアクセスも200
+    # Tailscale IP (100.64.0.5) からのアクセスは200
     assert make_client(store, "100.64.0.5").get("/api/health").status_code == 200
+
+    # 家の LAN（プライベートIP）は、access.local.json に書かなければ403
+    response = make_client(store, "192.168.1.50").get("/api/health")
+    assert response.status_code == 403
+    assert "access.local.json" in response.json()["detail"]
 
     # パブリックIP (8.8.8.8) からのアクセスは403で遮断
     assert make_client(store, "8.8.8.8").get("/api/health").status_code == 403
 
     # 3. 起動引数（--allow-vpn 相当）で一時的に許可した場合も、保存済み設定を変えずに許可される
     local_store = SettingsStore(tmp_path / "local-only.json")
-    assert make_client(local_store, "192.168.1.50").get("/api/health").status_code == 403
+    assert make_client(local_store, "100.64.0.5").get("/api/health").status_code == 403
     overridden = SettingsStore(tmp_path / "local-only.json", overrides={"listen_host": "0.0.0.0"})
-    assert make_client(overridden, "192.168.1.50").get("/api/health").status_code == 200
+    assert make_client(overridden, "100.64.0.5").get("/api/health").status_code == 200
+
+
+def test_api_access_file_allows_lan_and_extra_hosts(tmp_path, monkeypatch) -> None:
+    """access.local.json（ほかのアプリと同じ書き方）で、家の LAN やホスト名を足せる。書き換えると次のリクエストから効く"""
+    access = tmp_path / "access.local.json"
+    monkeypatch.setenv("MYAO_ACCESS_FILE", str(access))
+    store = SettingsStore(tmp_path / "settings.local.json")
+    store.update({"listen_host": "0.0.0.0"})
+    client = make_client(store, "192.168.1.50")
+    assert client.get("/api/health").status_code == 403
+    access.write_text('{"allowedClients": ["127.0.0.1", "::1", "192.168.1.0/24"], "extraHosts": ["patch.corp.example"]}',
+                      encoding="utf-8")
+    assert client.get("/api/health").status_code == 200
+    assert client.get("/api/health", headers={"host": "patch.corp.example:17345"}).status_code == 200
+    assert client.get("/api/health", headers={"host": "evil.example.com"}).status_code == 403
 
 
 def test_settings_store_overrides(tmp_path) -> None:

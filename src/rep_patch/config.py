@@ -56,7 +56,7 @@ def is_valid_host(host: str) -> bool:
 
 
 def allows_remote_clients(listen_host: str) -> bool:
-    """待受ホスト設定がVPN/プライベートネットワークからの接続を許可するものかを返す"""
+    """待受ホスト設定がほかの PC（Tailscale と access.local.json の allowedClients）からの接続を許可するものかを返す"""
     return listen_host not in LOOPBACK_HOSTS
 
 

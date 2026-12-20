@@ -50,7 +50,7 @@ npm run build    # frontend/dist を再生成
 | `verifier.py` | 公開前の「会社環境シミュレーション検証」（自宅側リポジトリの内容を調べ、未コミット重要設定ファイルの欠落や危険な差分を検知。coverage、Playwrightのtest-results、node_modules等のビルド・テスト成果物は自動除外） |
 | `rehearsal.py` | 公開前リハーサル。コミット済みの内容から「Download ZIP」と同じZIPを作り、会社側と同じ検証・適用を一時フォルダで実行する |
 | `packages.py` | パッケージ形式: インデックス、分割、`PatchArchive`（ZIPを展開せず検証）、今回分ZIP生成 |
-| `security.py` | HMAC署名、安全なパス解決、接続元IP・Hostヘッダーの判定 |
+| `security.py` | HMAC署名、安全なパス解決、接続元IP・Hostヘッダーの判定（接続元はリポジトリ直下の `access.local.json`。既定は localhost と Tailscale だけ。gantt などほかのアプリと同じ書き方。docs/security.md） |
 | `git.py` | gitサブプロセスの唯一の入口（`run_git`）と状態・差分・blob取得。LFSフィルターは常に無効（実体の扱いは `lfs.py`） |
 | `lfs.py` | Git LFSポインタの判定と実体の取り出し。公開時とリハーサルで使う |
 | `config.py` | `Settings` / `RepositoryConfig` と `SettingsStore`（`data/settings.local.json`） |

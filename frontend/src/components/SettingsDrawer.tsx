@@ -66,7 +66,7 @@ export function SettingsDrawer(props: { settings: Settings; setSettings: (value:
       </>}
       <Field label="パッチ検証パスワード" type="password" placeholder={s.password_configured ? "設定済み（変更時のみ入力）" : "自宅と会社で同じ値"} value={s.patch_password} onChange={(patch_password) => patch({patch_password})}/>
       <div className="field-row">
-        <Field label="待受ホスト (127.0.0.1: ローカルのみ / 0.0.0.0: VPN・LAN許可)" value={s.listen_host} placeholder="127.0.0.1 または 0.0.0.0" onChange={(listen_host) => patch({listen_host})}/>
+        <Field label="待受ホスト (127.0.0.1: ローカルのみ / 0.0.0.0: Tailscale と access.local.json の接続元を許可)" value={s.listen_host} placeholder="127.0.0.1 または 0.0.0.0" onChange={(listen_host) => patch({listen_host})}/>
         <Field label="ローカルポート" type="number" value={String(s.listen_port)} onChange={(value) => patch({listen_port:Number(value)})}/>
       </div>
       {overridden && (

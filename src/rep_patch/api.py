@@ -59,7 +59,7 @@ from .home import (
     scan_repositories,
     update_repository,
 )
-from .security import is_allowed_client_ip, is_allowed_host_header
+from .security import ACCESS_FILE_NAME, ClientPolicyStore, is_allowed_client_ip, is_allowed_host_header
 from .servers import LOG_TAIL_DEFAULT, ServerManager
 from .verifier import verify_all_repositories, verify_repository_config
 
@@ -127,6 +127,8 @@ def create_app(store: SettingsStore | None = None) -> FastAPI:
     settings_store = store or SettingsStore()
     session_token = secrets.token_urlsafe(32)
     local_host_names = _local_host_names()
+    # 接続元の設定（リポジトリの直下の access.local.json。ほかのアプリと同じ書き方）
+    client_policy = ClientPolicyStore(PROJECT_ROOT / ACCESS_FILE_NAME)
     # 設定やリポジトリを書き換える操作を直列化する。同時実行すると設定の更新が失われたり、
     # 同じリポジトリへ二重に適用・公開したりするおそれがある。
     operation_lock = threading.Lock()
@@ -152,14 +154,18 @@ def create_app(store: SettingsStore | None = None) -> FastAPI:
             # 設定ファイルが壊れていても画面は開けるようにし、最も厳しい条件（ローカルのみ）で判定する
             listen_host = "127.0.0.1"
         allow_vpn = allows_remote_clients(listen_host)
+        policy = client_policy.current()
         client_host = request.client.host if request.client else ""
-        if not is_allowed_client_ip(client_host, allow_vpn=allow_vpn):
-            return forbidden("localhostまたは許可されたVPN/プライベートネットワークからのみ利用できます")
+        if not is_allowed_client_ip(client_host, allow_vpn=allow_vpn, networks=policy.networks):
+            return forbidden(
+                f"この接続元（{client_host}）からは使えません。localhost と Tailscale のほかに使うなら、"
+                f"{ACCESS_FILE_NAME} の allowedClients に足してください（待受ホストが 127.0.0.1 なら localhost だけ）"
+            )
         if not is_allowed_host_header(
             request.headers.get("host", ""),
             allow_vpn=allow_vpn,
             configured_host=listen_host,
-            known_names=local_host_names,
+            known_names=local_host_names | policy.extra_hosts,
         ):
             return forbidden(
                 "このホスト名ではアクセスできません。IPアドレスで開くか、設定の待受ホストへこのホスト名を指定してください"
