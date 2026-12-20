@@ -21,7 +21,9 @@ import ipaddress
 import json
 import logging
 import os
+import socket
 import threading
+import time
 from collections.abc import Iterable
 from dataclasses import dataclass, field
 from functools import lru_cache
@@ -116,6 +118,35 @@ class ClientPolicyStore:
             return self._policy
 
 
+_OWN_TTL = 60.0  # IP は DHCP・VPN でかわるので、ときどき調べ直す
+_own_cache: tuple[float, frozenset] = (0.0, frozenset())
+
+
+def _own_addresses() -> frozenset:
+    """この PC 自身の IP アドレス（ホスト名の解決と、外へ向かうときに使う IP）。パケットは送らない"""
+    global _own_cache
+    now = time.monotonic()
+    if now - _own_cache[0] < _OWN_TTL:
+        return _own_cache[1]
+    found: set = set()
+    try:
+        for info in socket.getaddrinfo(socket.gethostname(), None):
+            found.add(ipaddress.ip_address(str(info[4][0]).split("%", 1)[0]))
+    except (OSError, ValueError):
+        pass
+    for family, target in ((socket.AF_INET, "192.0.2.1"), (socket.AF_INET6, "2001:db8::1")):
+        try:
+            with socket.socket(family, socket.SOCK_DGRAM) as probe:
+                probe.connect((target, 9))  # UDP の connect は経路を選ぶだけで送らない
+                address = ipaddress.ip_address(str(probe.getsockname()[0]).split("%", 1)[0])
+                if not address.is_unspecified:
+                    found.add(address)
+        except (OSError, ValueError):
+            pass
+    _own_cache = (now, frozenset(found))
+    return _own_cache[1]
+
+
 def is_allowed_client_ip(
     client_host: str, allow_vpn: bool = False, networks: tuple[IPNetwork, ...] = _DEFAULT_NETWORKS
 ) -> bool:
@@ -126,7 +157,7 @@ def is_allowed_client_ip(
     - ループバック（127.0.0.0/8, ::1, localhost）は常に許可
     - allow_vpn が True（待受がループバックでない）の場合: networks（access.local.json の allowedClients。
       既定はこの PC と Tailscale（100.64.0.0/10・fd7a:115c:a1e0::/48））の中の IP を許可。
-      家の LAN（192.168.x など）は、allowedClients に書いたときだけ
+      家の LAN（192.168.x など）は、allowedClients に書いたときだけ。この PC 自身の IP（自分の LAN の IP など）は許可
     - パブリックIPや不正なホスト文字列は拒否
     """
     if not client_host:
@@ -146,7 +177,7 @@ def is_allowed_client_ip(
         return True
 
     if allow_vpn:
-        return any(ip in network for network in networks)
+        return any(ip in network for network in networks) or ip in _own_addresses()
 
     return False
 

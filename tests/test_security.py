@@ -73,8 +73,9 @@ def test_is_allowed_client_ip_tailscale(host: str) -> None:
 
 
 @pytest.mark.parametrize("host", ["10.0.0.1", "172.16.0.1", "172.31.255.254", "192.168.1.100", "fe80::1", "fd00::1"])
-def test_private_networks_need_access_file(host: str) -> None:
+def test_private_networks_need_access_file(host: str, monkeypatch) -> None:
     """家の LAN などは、既定では使えない（access.local.json の allowedClients に書いたときだけ）"""
+    monkeypatch.setattr(security, "_own_addresses", lambda: frozenset())  # この PC の IP は別のテストで見る
     assert is_allowed_client_ip(host, allow_vpn=True) is False
     networks = security.load_client_policy(None, {"allowedClients": ["127.0.0.1", "10.0.0.0/8", "172.16.0.0/12",
                                                                      "192.168.0.0/16", "fe80::/10", "fd00::/8"]}).networks
@@ -216,3 +217,13 @@ def test_hmac_key_derivation_is_cached(monkeypatch: pytest.MonkeyPatch) -> None:
     assert calls == ["derive"]
     with pytest.raises(PackageValidationError):
         verify_document(signed[0], "different-password")
+
+
+def test_this_pcs_own_addresses_are_allowed_when_listening_beyond_loopback(monkeypatch) -> None:
+    """自分の PC から自分の LAN の IP で開いても止めない（gantt などの access_control.py と同じ）"""
+    import ipaddress
+
+    monkeypatch.setattr(security, "_own_addresses", lambda: frozenset({ipaddress.ip_address("10.146.141.68")}))
+    assert is_allowed_client_ip("10.146.141.68", allow_vpn=True) is True
+    assert is_allowed_client_ip("10.146.141.69", allow_vpn=True) is False
+    assert is_allowed_client_ip("10.146.141.68", allow_vpn=False) is False  # 127.0.0.1 だけで待つときは届かない

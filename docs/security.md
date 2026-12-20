@@ -7,7 +7,7 @@
 - VPN/LAN待受時（待受ホストが `127.0.0.1` / `localhost` / `::1` 以外）でも、アクセス元IPアドレスを厳格に検証：
   - ループバックアドレス（`127.0.0.0/8`, `::1`）は常に許可
   - それ以外は、リポジトリの直下の `access.local.json`（Git に入れない。例は `access.example.json`）の `allowedClients` の中の IP だけ。
-    ファイルが無ければ既定の Tailscale（`100.64.0.0/10`・`fd7a:115c:a1e0::/48`）だけ（家の LAN の `192.168.x` などは、`allowedClients` に書いたときだけ）
+    ファイルが無ければ既定の Tailscale（`100.64.0.0/10`・`fd7a:115c:a1e0::/48`）だけ（家の LAN の `192.168.x` などは、`allowedClients` に書いたときだけ）。この PC 自身の IP（LAN の IP など）からの接続は常に許可
   - 書き方は gantt・excalidraw・file_manager・Local-fulltext-search の `access.local.json` と同じ（`allowedClients`・`extraHosts`。`extraOrigins` はこのアプリでは使わない）。
     書き換えると次のリクエストから効く。読めない・形が違うときは既定（いちばん狭い）を使い、ログに理由を出す
   - それ以外（グローバルIP など）は 403 Forbidden で即座に遮断
