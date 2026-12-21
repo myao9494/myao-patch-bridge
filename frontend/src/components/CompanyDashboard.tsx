@@ -6,6 +6,7 @@
  * - STEP 2: 署名・SHA-256・会社側リポジトリとの対応を検証して結果を表示
  * - STEP 3: 全アプリへ一括適用（未コミット変更の事前コミット → 適用 → 即時コミット）
  * - リポジトリ個別操作: 状態表示、手動変更のコミット、個別適用、開始番号設定、VS Codeで開く、カード削除
+ * - 場所を個別に指定したフォルダに Git の管理が無いときは、「Gitの管理を始める」を出す（最初の一度だけ）
  * - 処理結果と会社環境診断の表示
  */
 import {
@@ -54,6 +55,7 @@ export function CompanyDashboard(props: {
   onSetSequence: (repoId: string, displayName: string, currentConfirmed: number) => void;
   onSetAllRepoSequence: () => void;
   onDeleteRepo: (repo: CompanyRepository) => void;
+  onStartRepo: (repo: CompanyRepository) => void;
   onDiagnostics: () => void;
   onOpenVsCode: (path: string) => void;
   listenHost?: string;
@@ -121,7 +123,9 @@ export function CompanyDashboard(props: {
               </div>
               <div className="repo-header-actions">
                 <div className="repo-status-badge">
-                  {!repo.clean ? (
+                  {repo.needs_init ? (
+                    <span className="badge warning">準備が必要</span>
+                  ) : !repo.clean ? (
                     <span className="badge warning">未コミット変更 ({repo.changes}件)</span>
                   ) : (
                     <span className="badge success">同期済み ({formatSequence(repo.confirmed_sequence)})</span>
@@ -138,7 +142,16 @@ export function CompanyDashboard(props: {
               </div>
             </div>
             {repo.error ? (
-              <div className="inline-error">{repo.error}</div>
+              <>
+                <div className="inline-error">{repo.error}</div>
+                {repo.needs_init && (
+                  <div className="button-row wrap" style={{ marginTop: "14px" }}>
+                    <button className="button primary small" onClick={() => props.onStartRepo(repo)}>
+                      <GitBranch size={14} />Gitの管理を始める
+                    </button>
+                  </div>
+                )}
+              </>
             ) : (
               <div>
                 <div className="repo-metrics">

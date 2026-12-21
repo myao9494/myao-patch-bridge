@@ -43,6 +43,7 @@ from .company import (
     inspect_archive,
     list_company_repositories,
     list_download_packages,
+    start_company_repository,
 )
 from .config import PROJECT_ROOT, SettingsStore, allows_remote_clients
 from .diagnostics import run_diagnostics
@@ -301,6 +302,11 @@ def create_app(store: SettingsStore | None = None) -> FastAPI:
     def delete_company_repo(repo_id: str) -> dict[str, Any]:
         settings = settings_store.load()
         return delete_company_repository(settings, settings_store, repo_id)
+
+    @app.post("/api/company/repositories/{repo_id}/start")
+    @exclusive
+    def start_company_repo(repo_id: str) -> dict[str, Any]:
+        return start_company_repository(settings_store.load(), repo_id)
 
     @app.get("/api/company/downloads")
     def downloads() -> dict[str, Any]:

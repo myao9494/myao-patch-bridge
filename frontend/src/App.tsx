@@ -282,6 +282,20 @@ export default function App() {
     }
   };
 
+  const startCompanyRepository = async (repository: CompanyRepository) => {
+    const ok = window.confirm(
+      `「${repository.path}」のGitの管理を始めますか？\n\n今の中身を最初のコミットにして、パッチ #000001 から適用できるようにします。ファイルは変わりません。\n先に、自宅側の「会社の初期導入地点」と同じ版が置いてあることを確かめてください。`
+    );
+    if (!ok) return;
+    const value = await perform("Gitの管理を始めています", () =>
+      api<{ display_name: string; files: number }>(`/api/company/repositories/${repository.repo_id}/start`, { method: "POST" })
+    );
+    if (value) {
+      setNotice(`「${value.display_name}」のGitの管理を始めました（${value.files}ファイル）。次は #000001 から適用します`);
+      await loadCompanyRepositories();
+    }
+  };
+
   const toggleAllRepositories = async (enable: boolean) => {
     if (!repositories.length) return;
     const value = await perform(enable ? "全リポジトリを選択中" : "全リポジトリの選択を解除中", async () => {
@@ -661,6 +675,7 @@ export default function App() {
             onSetSequence={setRepoSequence}
             onSetAllRepoSequence={setAllRepoSequence}
             onDeleteRepo={deleteCompanyRepository}
+            onStartRepo={startCompanyRepository}
             onDiagnostics={runChecks}
             onOpenVsCode={openVsCode}
             listenHost={settings.effective_listen_host ?? settings.listen_host}

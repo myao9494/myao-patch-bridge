@@ -15,6 +15,9 @@
      （内容が既に一致していて差分が無い場合はコミットせず、適用済みとして連番だけ進める）
   5. 失敗時は適用前のコミットとバックアップから復元。リポジトリ単位で独立して処理する
 - commit_pending: 未コミットの変更（一括または個別）をGitコミット
+- start_company_repository: 場所を指定したフォルダ（GitHub の ZIP を展開しただけで .git が無い）の Git の管理を始める
+  - 今の中身を1つのコミットにして、連番 000001 から適用できる状態にする。ファイルは変えない
+  - 秘密が入りうるファイルが .gitignore で除外されていなければ、作りかけの .git を消して止まる
 - init_repository_sequence / init_all_repositories_sequence: 次回適用開始番号を指定し、state.jsonを作成
 
 適用状態は `<リポジトリ>/.git/rep-patch/state.json` に確定済み連番（confirmed_sequence）として保持する。
@@ -22,6 +25,7 @@
 """
 from __future__ import annotations
 
+import fnmatch
 import os
 import shutil
 from collections.abc import Callable
@@ -40,6 +44,10 @@ from .security import safe_relative_path, safe_repo_path
 STATE_VERSION = 1
 GIT_USER_FALLBACK = ["-c", "user.name=Myao Patch Bridge", "-c", "user.email=patch-bridge@local"]
 _SCAN_WORKERS = 8
+# 会社ごとの設定・認証情報が入りうる名前。Git の管理を始めるとき、履歴に入りそうなら止める
+SECRET_FILE_PATTERNS = ("opencode.json*", "service.json", "*.local.json", ".env", ".env.*", "*.pem", "*.key")
+SECRET_FILE_EXCEPTIONS = (".env.example", ".env.sample", ".env.template")
+NEEDS_INIT_MESSAGE = "Gitの管理がまだありません。このアプリのカードの「Gitの管理を始める」を押してください"
 
 
 def list_download_packages(settings: Settings) -> list[dict[str, Any]]:
@@ -96,6 +104,11 @@ def resolve_company_repo_by_id(settings: Settings, repo_id: str, display_name: s
     explicit = settings.company_repo_paths.get(repo_id)
     if explicit:
         path = Path(explicit).expanduser()
+        if not path.is_dir():
+            raise RepPatchError(f"会社側のフォルダが見つかりません: {path}")
+        # 親フォルダのリポジトリを、このフォルダの管理と取り違えない
+        if not _has_git_dir(path):
+            raise RepPatchError(f"{NEEDS_INIT_MESSAGE}: {path}")
         ensure_repository(path)
         return path.name, path
     if repo_id == OBSIDIAN_REPO_ID:
@@ -115,7 +128,10 @@ def resolve_company_repo_by_id(settings: Settings, repo_id: str, display_name: s
                 if _has_git_dir(child):
                     if child.name.lower() == repo_id.lower() or repo_id_for(child.name) == repo_id:
                         return child.name, child
-    raise RepPatchError(f"会社側リポジトリが見つかりません: {repo_id}")
+    raise RepPatchError(
+        f"会社側リポジトリが見つかりません: {repo_id}"
+        "（アプリルートの外にあるときは、設定の「場所を個別に指定するアプリ」に、このIDとフォルダを足してください）"
+    )
 
 
 def resolve_company_repo(settings: Settings, manifest: dict[str, Any]) -> Path:
@@ -493,7 +509,7 @@ def _company_candidates(settings: Settings) -> dict[str, tuple[str, Path, str]]:
             candidates[OBSIDIAN_REPO_ID] = (obsidian.name, obsidian, "obsidian")
     for repo_id, value in settings.company_repo_paths.items():
         path = Path(value).expanduser()
-        if _has_git_dir(path):
+        if path.is_dir():
             kind = "obsidian" if "obsidian" in path.name.lower() else "app"
             candidates[repo_id] = (path.name, path, kind)
     return candidates
@@ -510,8 +526,12 @@ def _describe_repository(repo_id: str, display_name: str, path: Path, kind: str)
         "head": "",
         "branch": "",
         "confirmed_sequence": 0,
+        "needs_init": False,
         "error": "",
     }
+    if not _has_git_dir(path):
+        item.update({"needs_init": True, "error": NEEDS_INIT_MESSAGE})
+        return item
     try:
         status = repository_status(path)
         state = load_state(path, repo_id)
@@ -557,6 +577,79 @@ def delete_company_repository(
         del settings.company_repo_paths[repo_id]
     store.save(settings)
     return {"deleted": True, "repo_id": repo_id}
+
+
+def _is_link(path: Path) -> bool:
+    """シンボリックリンクか、Windows のジャンクションか"""
+    if path.is_symlink():
+        return True
+    is_junction = getattr(path, "is_junction", None)  # Python 3.12 以降
+    return bool(is_junction and is_junction())
+
+
+def _secret_files(names: list[str]) -> list[str]:
+    result = []
+    for name in names:
+        base = name.rsplit("/", 1)[-1].lower()
+        if base in SECRET_FILE_EXCEPTIONS:
+            continue
+        if any(fnmatch.fnmatch(base, pattern) for pattern in SECRET_FILE_PATTERNS):
+            result.append(name)
+    return result
+
+
+def start_company_repository(settings: Settings, repo_id: str) -> dict[str, Any]:
+    """
+    場所を個別に指定したフォルダの Git の管理を始める（最初の一度だけ）。
+
+    フォルダの中身は、自宅側の「会社の初期導入地点」と同じ版であること。違うファイルが残っていても適用はできるが、
+    パッチに含まれないファイルはそのまま残る。
+    """
+    value = settings.company_repo_paths.get(repo_id)
+    if not value:
+        raise RepPatchError(f"場所が指定されていません: {repo_id}")
+    path = Path(value).expanduser()
+    if not path.is_dir():
+        raise RepPatchError(f"会社側のフォルダが見つかりません: {path}")
+    if (path / ".git").exists():
+        raise RepPatchError(f"既にGitの管理があります: {path}")
+    links = sorted(child.name for child in path.iterdir() if child.name != ".venv" and _is_link(child))
+    if links:
+        raise RepPatchError(
+            f"リンクを集めたフォルダです（{'、'.join(links[:3])}）。リンク先の、実体があるフォルダを指定してください: {path}"
+        )
+    if not (path / ".gitignore").is_file():
+        raise RepPatchError(
+            f".gitignore がありません。配布された版を先に置いてください（会社の設定が履歴に入るのを防ぐため）: {path}"
+        )
+
+    try:
+        run_git(path, ["init"])
+        # 古い Git には `init -b` が無いので、最初のコミットの前にブランチ名をそろえる
+        run_git(path, ["symbolic-ref", "HEAD", "refs/heads/main"])
+        run_git(path, ["add", "-A"])
+        names = [item for item in run_git(path, ["ls-files", "-z"]).stdout.decode("utf-8", "surrogateescape").split("\0") if item]
+        secrets = _secret_files(names)
+        if secrets:
+            raise RepPatchError(
+                "会社の設定や認証情報が入りうるファイルが .gitignore で除外されていないため、始めませんでした: "
+                + "、".join(secrets[:5])
+            )
+        if not _commit_staged(path, f"[myao-patch] {path.name} 導入"):
+            raise RepPatchError(f"フォルダが空です: {path}")
+        _save_confirmed(path, repo_id, 0)
+    except Exception:
+        _remove_new_git_dir(path / ".git")
+        raise
+    return {"repo_id": repo_id, "display_name": path.name, "path": str(path), "files": len(names)}
+
+
+def _remove_new_git_dir(git_dir: Path) -> None:
+    """作りかけの .git を消す。Git のオブジェクトは読み取り専用なので、Windows では属性を外してから消す"""
+    for root, _, files in os.walk(git_dir):
+        for name in files:
+            os.chmod(os.path.join(root, name), 0o600)
+    shutil.rmtree(git_dir, ignore_errors=True)
 
 
 def commit_pending(settings: Settings, repo_id: str | None = None) -> dict[str, Any]:

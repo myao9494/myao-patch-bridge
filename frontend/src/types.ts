@@ -83,6 +83,7 @@ export const EDITABLE_SETTING_KEYS = [
   "listen_port",
   "chunk_size_mib",
   "company_excluded_repo_ids",
+  "company_repo_paths",
 ] as const satisfies readonly (keyof Settings)[];
 
 export interface DownloadPackage {
@@ -126,6 +127,8 @@ export interface CompanyRepository {
   head: string;
   branch: string;
   confirmed_sequence: number;
+  /** 場所を個別に指定したフォルダに、まだ Git の管理が無い */
+  needs_init?: boolean;
   error?: string;
 }
 

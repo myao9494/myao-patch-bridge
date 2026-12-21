@@ -81,6 +81,9 @@
 - **Node.js / npm 不要**: 同梱の `frontend/dist` を使用
 - **Python 実行**: 常に `.venv` の Python で起動する（`start_patch_app.bat`）。会社PCには uv が無いので、`.venv` は `install_company.bat` が pip だけで作る
 - **リポジトリの対応付け**: `company_repo_paths` の明示指定 → Obsidian設定（`company_obsidian_repo`） → 会社側アプリルート（`company_apps_root`）直下の同名フォルダ、の順に解決
+  - `company_repo_paths` は設定画面の「場所を個別に指定するアプリ」で編集する（リポジトリID → フォルダ。`~` を使える）。指定したフォルダに `.git` が無ければ、親フォルダがリポジトリでも未管理として扱う
+- **Gitの管理の開始**（`POST /api/company/repositories/{repo_id}/start`）: 個別に指定したフォルダに `.git` が無いとき、今の中身を最初のコミットにして、連番 000001 から適用できる状態にする（最初の一度だけ。ファイルは変えない）
+  - `.gitignore` が無い、会社の設定や認証情報が入りうるファイル（`SECRET_FILE_PATTERNS`）が除外されていない、直下がリンクの集まりである、既に管理されている、のどれかなら断る。途中で止まったときは、作りかけの `.git` を消す
 - **カード削除（除外）**: 管理対象から外す（`DELETE /api/company/repositories/{repo_id}`）※実リポジトリは保持。設定ドロワーから除外を解除できる。除外中のリポジトリは一括適用・一括コミットの対象外（個別適用は可能）
 - **パッチ受信・検証**（`GET /api/company/downloads`、`POST /api/company/inspect`）:
   - ダウンロードフォルダ内の `myao_app_patch*.zip` を一覧表示。GitHubの「Code → Download ZIP」（`myao_app_patch-main.zip`）と、今回分ZIP（Releases / 手渡し）のどちらも同じ形式として扱う
@@ -168,6 +171,7 @@
 | `POST` | `/api/home/retract` | 直近1回の公開を取り戻す（パッチ専用リポジトリ・連番を公開前へ戻し、今回分ZIPとGitHub Releaseを削除） |
 | `GET` | `/api/company/repositories` | 会社側リポジトリ一覧・状態取得 |
 | `DELETE` | `/api/company/repositories/{repo_id}` | 会社側リポジトリカード削除（除外設定） |
+| `POST` | `/api/company/repositories/{repo_id}/start` | 個別に場所を指定したフォルダの Git の管理を始める（最初の一度だけ） |
 | `GET` | `/api/company/downloads` | 会社側パッチZIP一覧取得 |
 | `POST` | `/api/company/inspect` | パッチZIPの署名・内容検証 |
 | `POST` | `/api/company/apply-all` | 全リポジトリへのパッチ適用 |
